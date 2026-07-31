@@ -49,3 +49,4 @@ jobs:
           name: CatTV-unsigned-ipa
           path: CatTV.ipa
           if-no-files-found: error
+          retention-days: 1

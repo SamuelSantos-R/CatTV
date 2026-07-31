@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: macos-14
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,10 +45,13 @@ jobs:
           echo "Built CatTV.ipa:"
           ls -lh CatTV.ipa
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish .ipa to Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: CatTV-unsigned-ipa
-          path: CatTV.ipa
-          if-no-files-found: error
-          retention-days: 1
+          tag_name: build-${{ github.run_number }}
+          name: CatTV build ${{ github.run_number }}
+          body: |
+            IPA não-assinado gerado pelo CI (commit ${{ github.sha }}).
+            Baixe o CatTV.ipa e instale com Sideloadly / AltStore.
+          files: CatTV.ipa
+          fail_on_unmatched_files: true

@@ -196,6 +196,10 @@ actor MovieBoxClient {
         return Movie(id: id, title: title, posterURL: poster, year: year, subjectType: stype, imdb: imdb)
     }
 
+    /// Máx. de categorias e de filmes por categoria — segura a memória do Apple TV HD (A8).
+    static let maxCategories = 8
+    static let maxMoviesPerCategory = 24
+
     static func parseCategories(_ data: [String: Any]) -> [Category] {
         guard let items = data["items"] as? [[String: Any]] else { return [] }
         var out: [Category] = []
@@ -209,8 +213,10 @@ actor MovieBoxClient {
                 guard let m = movie(from: s), !seen.contains(m.id) else { continue }
                 seen.insert(m.id)
                 movies.append(m)
+                if movies.count >= maxMoviesPerCategory { break }
             }
             if !movies.isEmpty { out.append(Category(title: title, movies: movies)) }
+            if out.count >= maxCategories { break }
         }
         return out
     }

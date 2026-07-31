@@ -112,6 +112,9 @@ struct MoviesView: View {
                 .navigationDestination(for: Movie.self) { movie in
                     MovieDetailView(movie: movie, client: store.makeClient())
                 }
+                .navigationDestination(for: Category.self) { cat in
+                    CategoryFullView(category: cat)
+                }
         }
         .fullScreenCover(isPresented: $showSearch) {
             SearchView(store: store)
@@ -278,6 +281,7 @@ struct SearchView: View {
 
 struct CategoryRow: View {
     let category: Category
+    private let rowLimit = 10
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -286,14 +290,154 @@ struct CategoryRow: View {
                 .padding(.horizontal, 60)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
-                    ForEach(category.movies) { movie in
+                    ForEach(Array(category.movies.prefix(rowLimit))) { movie in
                         PosterLink(movie: movie)
+                    }
+                    if category.movies.count > rowLimit {
+                        SeeMoreCard(category: category)
                     }
                 }
                 .padding(.horizontal, 60)
                 .padding(.vertical, 18)
             }
         }
+    }
+}
+
+/// Último card da fileira — abre a seção completa (estilo Netflix "ver mais").
+struct SeeMoreCard: View {
+    let category: Category
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationLink(value: category) {
+            VStack(spacing: 12) {
+                Image(systemName: "arrow.right.circle.fill").font(.system(size: 48))
+                Text("Ver mais").font(.callout).fontWeight(.semibold)
+            }
+            .frame(width: 200, height: 300)
+            .foregroundStyle(focused ? .white : .secondary)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.white.opacity(focused ? 0.22 : 0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.08 : 1.0)
+        .animation(.easeOut(duration: 0.16), value: focused)
+    }
+}
+
+/// Grade completa de uma categoria (aberta pelo "Ver mais").
+struct CategoryFullView: View {
+    let category: Category
+    @Environment(\.dismiss) private var dismiss
+    private let columns = [GridItem(.adaptive(minimum: 200), spacing: 32)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                BackButton { dismiss() }
+                Text(category.title).font(.title2).bold()
+                LazyVGrid(columns: columns, spacing: 32) {
+                    ForEach(category.movies) { movie in
+                        PosterLink(movie: movie)
+                    }
+                }
+            }
+            .padding(.horizontal, 60)
+            .padding(.top, 30)
+            .padding(.bottom, 50)
+        }
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// Chip compacto de escolha (idioma) — capsula pequena, sem o botão gigante do sistema.
+struct ChoiceChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption).fontWeight(.semibold)
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(selected ? .white : .secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(selected ? Color.accentColor
+                                                    : Color.white.opacity(focused ? 0.20 : 0.08)))
+                .overlay(Capsule().strokeBorder(.white.opacity(focused && !selected ? 0.7 : 0), lineWidth: 2))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.06 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+/// Botão "Assistir" compacto (qualidade recomendada).
+struct WatchButton: View {
+    let label: String
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Label(label, systemImage: "play.fill")
+                .font(.callout).fontWeight(.semibold)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(focused ? Color.accentColor : Color.accentColor.opacity(0.85)))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.05 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+/// Chip de qualidade compacto (resolução + codec + tamanho).
+struct QualityChip: View {
+    let resolution: String
+    let codec: String
+    let size: String
+    let warn: Bool
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(resolution).font(.callout).fontWeight(.bold)
+                    if warn {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2).foregroundStyle(.yellow)
+                    }
+                }
+                Text(codec).font(.caption2).foregroundStyle(.secondary)
+                if !size.isEmpty { Text(size).font(.caption2).foregroundStyle(.secondary) }
+            }
+            .frame(width: 120, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .foregroundStyle(focused ? .white : .primary)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.white.opacity(focused ? 0.20 : 0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(focused ? 0.85 : 0), lineWidth: 2))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.06 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
@@ -357,7 +501,7 @@ struct MovieCard: View {
                     Image(systemName: "film").font(.system(size: 40)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 180, height: 270)
+            .frame(width: 200, height: 300)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
@@ -365,21 +509,19 @@ struct MovieCard: View {
                     .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1)
             )
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(movie.title)
                     .font(.caption)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(height: 42, alignment: .topLeading)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(movie.year ?? " ")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 168, alignment: .leading)
+            .frame(width: 188, alignment: .leading)
             .padding(.leading, 6)
         }
-        .frame(width: 180, alignment: .leading)
+        .frame(width: 200, alignment: .leading)
         .scaleEffect(focused ? 1.08 : 1.0)
         .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: focused ? 20 : 0, y: 10)
         .animation(.easeOut(duration: 0.16), value: focused)
@@ -402,21 +544,21 @@ struct MovieDetailView: View {
             VStack(alignment: .leading, spacing: 24) {
                 BackButton { dismiss() }
 
-                HStack(alignment: .top, spacing: 48) {
+                HStack(alignment: .top, spacing: 36) {
                     AsyncImage(url: movie.posterURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         ZStack {
                             Color.gray.opacity(0.2)
-                            Image(systemName: "film").font(.system(size: 56)).foregroundStyle(.secondary)
+                            Image(systemName: "film").font(.system(size: 44)).foregroundStyle(.secondary)
                         }
                     }
-                    .frame(width: 280, height: 420)
+                    .frame(width: 220, height: 330)
                     .clipped()
-                    .cornerRadius(16)
+                    .cornerRadius(14)
 
-                    VStack(alignment: .leading, spacing: 22) {
-                        Text(movie.title).font(.title).bold()
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(movie.title).font(.title2).bold()
 
                         metadataRow
 
@@ -424,9 +566,9 @@ struct MovieDetailView: View {
                             ProgressView()
                         } else if let d = store.detail, !d.description.isEmpty {
                             Text(d.description)
-                                .font(.body)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(5)
+                                .lineLimit(4)
                         }
 
                         languagePicker
@@ -454,29 +596,22 @@ struct MovieDetailView: View {
             }
             if let genre = store.detail?.genre { Text(genre) }
         }
-        .font(.callout)
+        .font(.caption)
         .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
     private var languagePicker: some View {
         if let dubs = store.detail?.dubs, dubs.count > 1 {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Idioma").font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Idioma").font(.subheadline).fontWeight(.semibold)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
+                    HStack(spacing: 10) {
                         ForEach(dubs) { dub in
-                            Button {
+                            ChoiceChip(title: dub.displayName,
+                                       selected: store.selectedDub?.subjectId == dub.subjectId) {
                                 Task { await store.selectDub(dub) }
-                            } label: {
-                                Text(dub.displayName)
-                                    .font(.callout)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .padding(.horizontal, 8)
                             }
-                            .buttonStyle(.bordered)
-                            .tint(store.selectedDub?.subjectId == dub.subjectId ? .accentColor : .gray)
                         }
                     }
                     .padding(.vertical, 4)
@@ -491,42 +626,32 @@ struct MovieDetailView: View {
             ProgressView("Carregando qualidades...")
         } else if store.options.isEmpty {
             Text("Sem fontes disponíveis pra este título.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
         } else {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let best = store.recommended {
-                    Button {
+                    WatchButton(label: "Assistir · \(best.resolution)p \(best.isHEVC ? "HEVC" : "H.264")") {
                         stream = StreamItem(url: best.url, title: movie.title)
-                    } label: {
-                        Label("Assistir  ·  \(best.resolution)p \(best.isHEVC ? "HEVC" : "H.264")",
-                              systemImage: "play.fill")
-                            .font(.title3)
                     }
-                    .buttonStyle(.borderedProminent)
                 }
 
-                Text("Todas as qualidades").font(.headline)
-                ForEach(store.options) { option in
-                    Button {
-                        stream = StreamItem(url: option.url, title: movie.title)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("\(option.resolution)p").font(.headline)
-                                Text(codecLabel(option)).font(.caption).foregroundStyle(.secondary)
+                Text("Todas as qualidades").font(.subheadline).fontWeight(.semibold)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(store.options) { option in
+                            QualityChip(resolution: "\(option.resolution)p",
+                                        codec: option.isHEVC ? "HEVC" : "H.264",
+                                        size: sizeLabel(option.sizeBytes),
+                                        warn: option.isHEVC) {
+                                stream = StreamItem(url: option.url, title: movie.title)
                             }
-                            Spacer()
-                            Text(sizeLabel(option.sizeBytes)).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.card)
+                    .padding(.vertical, 4)
                 }
             }
         }
-    }
-
-    private func codecLabel(_ o: StreamOption) -> String {
-        o.isHEVC ? "HEVC · pode ficar tela preta no Apple TV HD" : "H.264 · recomendado"
     }
 
     private func sizeLabel(_ bytes: Int64) -> String {

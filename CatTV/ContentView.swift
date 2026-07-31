@@ -3,10 +3,10 @@ import SwiftUI
 struct ContentView: View {
     var body: some View {
         TabView {
-            LiveTVView()
-                .tabItem { Label("Ao Vivo", systemImage: "tv") }
             MoviesView()
-                .tabItem { Label("Filmes", systemImage: "film") }
+                .tabItem { Label("Streaming", systemImage: "play.rectangle.on.rectangle") }
+            LiveTVView()
+                .tabItem { Label("Ao Vivo", systemImage: "dot.radiowaves.left.and.right") }
         }
     }
 }
@@ -15,12 +15,13 @@ struct LiveTVView: View {
     @StateObject private var store = ChannelStore()
     @State private var selected: Channel?
 
-    private let columns = [GridItem(.adaptive(minimum: 280), spacing: 48)]
+    private let columns = [GridItem(.adaptive(minimum: 300), spacing: 40)]
 
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("CatTV — Brasil")
+                .navigationTitle("")
+                .toolbar(.hidden, for: .navigationBar)
         }
         .task {
             if store.channels.isEmpty { await store.load() }
@@ -42,14 +43,17 @@ struct LiveTVView: View {
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 48) {
-                    ForEach(store.channels) { channel in
-                        Button {
-                            selected = channel
-                        } label: {
-                            ChannelCard(channel: channel)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ao Vivo")
+                        .font(.largeTitle).bold()
+                    Text("\(store.channels.count) canais")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .padding(.bottom, 12)
+
+                    LazyVGrid(columns: columns, spacing: 40) {
+                        ForEach(store.channels) { channel in
+                            ChannelTile(channel: channel) { selected = channel }
                         }
-                        .buttonStyle(.card)
                     }
                 }
                 .padding(60)
@@ -58,26 +62,51 @@ struct LiveTVView: View {
     }
 }
 
-struct ChannelCard: View {
+struct ChannelTile: View {
     let channel: Channel
+    let action: () -> Void
+    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 16) {
-            AsyncImage(url: channel.logoURL) { image in
-                image.resizable().aspectRatio(contentMode: .fit)
-            } placeholder: {
-                Image(systemName: "tv")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.secondary)
+        Button(action: action) {
+            card
+        }
+        .buttonStyle(.plain)
+        .focused($focused)
+    }
+
+    private var card: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                LinearGradient(
+                    colors: [Color(white: 0.16), Color(white: 0.08)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                AsyncImage(url: channel.logoURL) { image in
+                    image.resizable().aspectRatio(contentMode: .fit)
+                } placeholder: {
+                    Image(systemName: "tv")
+                        .font(.system(size: 56))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(28)
             }
-            .frame(height: 150)
-            .padding(24)
+            .frame(height: 170)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(.white.opacity(focused ? 0.95 : 0.08), lineWidth: focused ? 4 : 1)
+            )
 
             Text(channel.name)
-                .font(.caption)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
+                .font(.callout)
+                .lineLimit(1)
+                .foregroundStyle(focused ? .primary : .secondary)
+                .frame(maxWidth: .infinity)
         }
-        .frame(width: 280, height: 260)
+        .frame(width: 300)
+        .scaleEffect(focused ? 1.06 : 1.0)
+        .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: focused ? 22 : 0, y: 12)
+        .animation(.easeOut(duration: 0.16), value: focused)
     }
 }

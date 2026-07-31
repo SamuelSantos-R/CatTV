@@ -40,6 +40,20 @@ struct Dub: Identifiable, Hashable {
         if original { return 1 }
         return 2
     }
+
+    /// Rótulo amigável em português.
+    var displayName: String {
+        let n = lanName.lowercased()
+        let c = lanCode.lowercased()
+        if n.contains("ptbr") || c == "ptbr" || c == "pt-br" { return "Português (dub)" }
+        if n.contains("portuguese"), n.contains("sub") { return "Legendado PT" }
+        if c.hasPrefix("pt") || n.contains("portuguese") { return "Português" }
+        if n.contains("original") { return "Áudio original" }
+        if n.contains("english") || c == "en" { return "Inglês" }
+        if n.contains("hindi") || c == "hi" { return "Hindi" }
+        if n.contains("esla") || c.hasPrefix("es") { return "Espanhol" }
+        return lanName
+    }
 }
 
 struct MovieDetail {

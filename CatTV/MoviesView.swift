@@ -159,12 +159,9 @@ struct MoviesView: View {
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 48) {
+                LazyVGrid(columns: columns, spacing: 40) {
                     ForEach(store.movies) { movie in
-                        NavigationLink(value: movie) {
-                            MovieCard(movie: movie)
-                        }
-                        .buttonStyle(.card)
+                        PosterLink(movie: movie)
                     }
                 }
                 .padding(60)
@@ -212,30 +209,43 @@ struct CategoryRow: View {
     let category: Category
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(category.title)
                 .font(.title2).bold()
                 .padding(.horizontal, 60)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 40) {
+                LazyHStack(spacing: 36) {
                     ForEach(category.movies) { movie in
-                        NavigationLink(value: movie) {
-                            MovieCard(movie: movie)
-                        }
-                        .buttonStyle(.card)
+                        PosterLink(movie: movie)
                     }
                 }
                 .padding(.horizontal, 60)
+                .padding(.vertical, 24)
             }
         }
     }
 }
 
-struct MovieCard: View {
+/// NavigationLink focável que mantém o card arredondado no foco (sem o "quadrado" do CardButtonStyle).
+struct PosterLink: View {
     let movie: Movie
+    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        NavigationLink(value: movie) {
+            MovieCard(movie: movie, focused: focused)
+        }
+        .buttonStyle(.plain)
+        .focused($focused)
+    }
+}
+
+struct MovieCard: View {
+    let movie: Movie
+    var focused: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             AsyncImage(url: movie.posterURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
@@ -246,22 +256,30 @@ struct MovieCard: View {
             }
             .frame(width: 220, height: 330)
             .clipped()
-            .cornerRadius(12)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1)
+            )
 
-            Text(movie.title)
-                .font(.caption)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 220, height: 46, alignment: .topLeading)
-
-            Text(movie.year ?? " ")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(width: 220, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(movie.title)
+                    .font(.caption)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(height: 46, alignment: .topLeading)
+                Text(movie.year ?? " ")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 200, alignment: .leading)
+            .padding(.leading, 10)
         }
         .frame(width: 220, alignment: .leading)
-        .padding(.bottom, 8)
+        .scaleEffect(focused ? 1.06 : 1.0)
+        .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: focused ? 22 : 0, y: 12)
+        .animation(.easeOut(duration: 0.16), value: focused)
     }
 }
 
@@ -335,18 +353,23 @@ struct MovieDetailView: View {
         if let dubs = store.detail?.dubs, dubs.count > 1 {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Idioma").font(.headline)
-                HStack(spacing: 16) {
-                    ForEach(dubs) { dub in
-                        Button {
-                            Task { await store.selectDub(dub) }
-                        } label: {
-                            Text(dub.lanName)
-                                .font(.callout)
-                                .padding(.horizontal, 8)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(dubs) { dub in
+                            Button {
+                                Task { await store.selectDub(dub) }
+                            } label: {
+                                Text(dub.displayName)
+                                    .font(.callout)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 8)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(store.selectedDub?.subjectId == dub.subjectId ? .accentColor : .gray)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(store.selectedDub?.subjectId == dub.subjectId ? .accentColor : .gray)
                     }
+                    .padding(.vertical, 4)
                 }
             }
         }

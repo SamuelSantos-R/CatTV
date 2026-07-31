@@ -102,105 +102,176 @@ final class DetailStore: ObservableObject {
 
 struct MoviesView: View {
     @StateObject private var store = MovieStore()
-    @State private var query = ""
-    @State private var searchTask: Task<Void, Never>?
-
-    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 40)]
+    @State private var showSearch = false
 
     var body: some View {
         NavigationStack {
-            content
+            browse
                 .navigationTitle("")
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Movie.self) { movie in
                     MovieDetailView(movie: movie, client: store.makeClient())
                 }
         }
-        .searchable(text: $query, prompt: "Buscar filmes e séries")
-        .onSubmit(of: .search) { runSearch(query) }
-        .onChange(of: query) { newValue in
-            searchTask?.cancel()
-            let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if q.isEmpty { store.clearSearch(); return }
-            guard q.count >= 2 else { return }
-            // Debounce longo: só busca quando parar de digitar (evita apagar texto).
-            searchTask = Task {
-                try? await Task.sleep(nanoseconds: 1_100_000_000)
-                if !Task.isCancelled { await store.search(q) }
-            }
+        .fullScreenCover(isPresented: $showSearch) {
+            SearchView(store: store)
         }
         .task {
             if store.categories.isEmpty { await store.loadCategories(store.tab) }
         }
     }
 
-    private func runSearch(_ q: String) {
-        searchTask?.cancel()
-        searchTask = Task { await store.search(q) }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if store.searchActive {
-            searchResults
-        } else {
-            browse
-        }
-    }
-
-    @ViewBuilder
-    private var searchResults: some View {
-        if store.isLoading {
-            ProgressView("Buscando...")
-        } else if let error = store.errorMessage, store.movies.isEmpty {
-            VStack(spacing: 20) {
-                Image(systemName: "magnifyingglass").font(.system(size: 56)).foregroundStyle(.secondary)
-                Text(error).foregroundStyle(.secondary)
-            }
-        } else {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 40) {
-                    ForEach(store.movies) { movie in
-                        PosterLink(movie: movie)
-                    }
-                }
-                .padding(60)
-            }
-        }
-    }
-
     @ViewBuilder
     private var browse: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: Binding(
-                get: { store.tab },
-                set: { newTab in Task { await store.loadCategories(newTab) } }
-            )) {
-                ForEach(MovieTab.allCases) { t in Text(t.label).tag(t) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 60)
-            .padding(.top, 40)
-            .padding(.bottom, 12)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 40) {
+                VStack(alignment: .leading, spacing: 18) {
+                    SearchBarButton { showSearch = true }
+                    tabSelector
+                }
+                .padding(.horizontal, 60)
+                .padding(.top, 20)
 
-            if store.loadingCategories {
-                Spacer()
-                ProgressView("Carregando categorias...")
-                Spacer()
-            } else if store.categories.isEmpty {
-                Spacer()
-                Text("Não deu pra carregar as categorias.").foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 48) {
-                        ForEach(store.categories) { cat in
-                            CategoryRow(category: cat)
-                        }
+                if store.loadingCategories {
+                    ProgressView("Carregando categorias...")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 80)
+                } else if store.categories.isEmpty {
+                    Text("Não deu pra carregar as categorias.")
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 60)
+                } else {
+                    ForEach(store.categories) { cat in
+                        CategoryRow(category: cat)
                     }
-                    .padding(.vertical, 40)
                 }
             }
+            .padding(.bottom, 40)
+        }
+    }
+
+    private var tabSelector: some View {
+        HStack(spacing: 6) {
+            ForEach(MovieTab.allCases) { t in
+                TabChip(title: t.label, selected: store.tab == t) {
+                    Task { await store.loadCategories(t) }
+                }
+            }
+        }
+        .padding(6)
+        .background(Capsule().fill(.white.opacity(0.08)))
+    }
+}
+
+/// Barra de busca compacta (só um botão) — abre a tela de busca dedicada.
+struct SearchBarButton: View {
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                Text("Buscar filmes e séries")
+                Spacer(minLength: 0)
+            }
+            .font(.callout)
+            .foregroundStyle(focused ? .primary : .secondary)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 460, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.white.opacity(focused ? 0.18 : 0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.white.opacity(focused ? 0.85 : 0), lineWidth: 2))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.03 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+/// Segmento arredondado (Filmes / Séries / Animes) dentro da cápsula do seletor.
+struct TabChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.callout).fontWeight(.semibold)
+                .foregroundStyle(selected ? .white : .secondary)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(selected ? Color.accentColor
+                                                    : Color.white.opacity(focused ? 0.20 : 0.001)))
+                .overlay(Capsule().strokeBorder(.white.opacity(focused && !selected ? 0.7 : 0), lineWidth: 2))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.05 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+
+/// Tela de busca dedicada — o teclado A-Z do tvOS só aparece aqui, não no browse/detalhe.
+struct SearchView: View {
+    @ObservedObject var store: MovieStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var searchTask: Task<Void, Never>?
+
+    private let columns = [GridItem(.adaptive(minimum: 180), spacing: 32)]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.isLoading {
+                    ProgressView("Buscando...")
+                } else if let error = store.errorMessage, store.movies.isEmpty {
+                    placeholder(text: error)
+                } else if store.movies.isEmpty {
+                    placeholder(text: "Digite pra buscar filmes, séries e animes.")
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 32) {
+                            ForEach(store.movies) { movie in PosterLink(movie: movie) }
+                        }
+                        .padding(40)
+                    }
+                }
+            }
+            .navigationTitle("")
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Movie.self) { movie in
+                MovieDetailView(movie: movie, client: store.makeClient())
+            }
+        }
+        .searchable(text: $query, prompt: "Buscar filmes e séries")
+        .onSubmit(of: .search) {
+            searchTask?.cancel()
+            searchTask = Task { await store.search(query) }
+        }
+        .onChange(of: query) { newValue in
+            searchTask?.cancel()
+            let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if q.isEmpty { store.clearSearch(); return }
+            guard q.count >= 2 else { return }
+            searchTask = Task {
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
+                if !Task.isCancelled { await store.search(q) }
+            }
+        }
+        .onExitCommand { dismiss() }
+    }
+
+    private func placeholder(text: String) -> some View {
+        VStack(spacing: 20) {
+            Image(systemName: "magnifyingglass").font(.system(size: 56)).foregroundStyle(.secondary)
+            Text(text).foregroundStyle(.secondary)
         }
     }
 }
@@ -209,18 +280,18 @@ struct CategoryRow: View {
     let category: Category
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(category.title)
-                .font(.title2).bold()
+                .font(.title3).bold()
                 .padding(.horizontal, 60)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
+                LazyHStack(spacing: 28) {
                     ForEach(category.movies) { movie in
                         PosterLink(movie: movie)
                     }
                 }
                 .padding(.horizontal, 60)
-                .padding(.vertical, 24)
+                .padding(.vertical, 18)
             }
         }
     }
@@ -231,6 +302,30 @@ struct CategoryRow: View {
 struct FlatButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+    }
+}
+
+/// Botão "Voltar" para telas empurradas (navega de volta ao subir com a setinha).
+struct BackButton: View {
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.left")
+                Text("Voltar")
+            }
+            .font(.callout).fontWeight(.semibold)
+            .foregroundStyle(focused ? .white : .secondary)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(Capsule().fill(.white.opacity(focused ? 0.22 : 0.10)))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .focused($focused)
+        .scaleEffect(focused ? 1.05 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
@@ -253,46 +348,47 @@ struct MovieCard: View {
     var focused: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: movie.posterURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ZStack {
                     Color.gray.opacity(0.2)
-                    Image(systemName: "film").font(.system(size: 48)).foregroundStyle(.secondary)
+                    Image(systemName: "film").font(.system(size: 40)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 220, height: 330)
+            .frame(width: 180, height: 270)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1)
             )
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(movie.title)
                     .font(.caption)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(height: 46, alignment: .topLeading)
+                    .frame(height: 42, alignment: .topLeading)
                 Text(movie.year ?? " ")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 200, alignment: .leading)
-            .padding(.leading, 10)
+            .frame(width: 168, alignment: .leading)
+            .padding(.leading, 6)
         }
-        .frame(width: 220, alignment: .leading)
-        .scaleEffect(focused ? 1.06 : 1.0)
-        .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: focused ? 22 : 0, y: 12)
+        .frame(width: 180, alignment: .leading)
+        .scaleEffect(focused ? 1.08 : 1.0)
+        .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: focused ? 20 : 0, y: 10)
         .animation(.easeOut(duration: 0.16), value: focused)
     }
 }
 
 struct MovieDetailView: View {
     let movie: Movie
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var store: DetailStore
     @State private var stream: StreamItem?
 
@@ -303,39 +399,45 @@ struct MovieDetailView: View {
 
     var body: some View {
         ScrollView {
-            HStack(alignment: .top, spacing: 48) {
-                AsyncImage(url: movie.posterURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    ZStack {
-                        Color.gray.opacity(0.2)
-                        Image(systemName: "film").font(.system(size: 56)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 24) {
+                BackButton { dismiss() }
+
+                HStack(alignment: .top, spacing: 48) {
+                    AsyncImage(url: movie.posterURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        ZStack {
+                            Color.gray.opacity(0.2)
+                            Image(systemName: "film").font(.system(size: 56)).foregroundStyle(.secondary)
+                        }
                     }
-                }
-                .frame(width: 300, height: 450)
-                .clipped()
-                .cornerRadius(16)
+                    .frame(width: 280, height: 420)
+                    .clipped()
+                    .cornerRadius(16)
 
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(movie.title).font(.largeTitle).bold()
+                    VStack(alignment: .leading, spacing: 22) {
+                        Text(movie.title).font(.title).bold()
 
-                    metadataRow
+                        metadataRow
 
-                    if store.loadingDetail {
-                        ProgressView()
-                    } else if let d = store.detail, !d.description.isEmpty {
-                        Text(d.description)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(6)
+                        if store.loadingDetail {
+                            ProgressView()
+                        } else if let d = store.detail, !d.description.isEmpty {
+                            Text(d.description)
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(5)
+                        }
+
+                        languagePicker
+                        qualitySection
                     }
-
-                    languagePicker
-                    qualitySection
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(60)
+            .padding(.horizontal, 60)
+            .padding(.top, 30)
+            .padding(.bottom, 50)
         }
         .task { await store.load() }
         .fullScreenCover(item: $stream) { item in

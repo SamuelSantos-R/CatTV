@@ -1,6 +1,17 @@
 import SwiftUI
 
 struct ContentView: View {
+    var body: some View {
+        TabView {
+            LiveTVView()
+                .tabItem { Label("Ao Vivo", systemImage: "tv") }
+            MoviesView()
+                .tabItem { Label("Filmes", systemImage: "film") }
+        }
+    }
+}
+
+struct LiveTVView: View {
     @StateObject private var store = ChannelStore()
     @State private var selected: Channel?
 
@@ -15,7 +26,7 @@ struct ContentView: View {
             if store.channels.isEmpty { await store.load() }
         }
         .fullScreenCover(item: $selected) { channel in
-            PlayerView(channel: channel)
+            PlayerView(streamURL: channel.streamURL)
         }
     }
 

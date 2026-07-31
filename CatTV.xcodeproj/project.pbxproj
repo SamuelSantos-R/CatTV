@@ -14,6 +14,8 @@
 		F1000000000000000000C005 /* ChannelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000A005 /* ChannelStore.swift */; };
 		F1000000000000000000C006 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000A006 /* PlayerView.swift */; };
 		F1000000000000000000C007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000A007 /* Assets.xcassets */; };
+		F1000000000000000000C008 /* MovieBoxAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000A008 /* MovieBoxAPI.swift */; };
+		F1000000000000000000C009 /* MoviesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000A009 /* MoviesView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,8 @@
 		F1000000000000000000A005 /* ChannelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelStore.swift; sourceTree = "<group>"; };
 		F1000000000000000000A006 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
 		F1000000000000000000A007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F1000000000000000000A008 /* MovieBoxAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieBoxAPI.swift; sourceTree = "<group>"; };
+		F1000000000000000000A009 /* MoviesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoviesView.swift; sourceTree = "<group>"; };
 		F1000000000000000000B001 /* CatTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CatTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -55,6 +59,8 @@
 				F1000000000000000000A004 /* M3UParser.swift */,
 				F1000000000000000000A005 /* ChannelStore.swift */,
 				F1000000000000000000A006 /* PlayerView.swift */,
+				F1000000000000000000A008 /* MovieBoxAPI.swift */,
+				F1000000000000000000A009 /* MoviesView.swift */,
 				F1000000000000000000A007 /* Assets.xcassets */,
 			);
 			path = CatTV;
@@ -143,6 +149,8 @@
 				F1000000000000000000C004 /* M3UParser.swift in Sources */,
 				F1000000000000000000C005 /* ChannelStore.swift in Sources */,
 				F1000000000000000000C006 /* PlayerView.swift in Sources */,
+				F1000000000000000000C008 /* MovieBoxAPI.swift in Sources */,
+				F1000000000000000000C009 /* MoviesView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

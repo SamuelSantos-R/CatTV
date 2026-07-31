@@ -27,6 +27,52 @@ struct StreamItem: Identifiable {
     let title: String
 }
 
+struct Dub: Identifiable, Hashable {
+    let subjectId: String
+    let lanName: String
+    let lanCode: String
+    let original: Bool
+    var id: String { subjectId }
+
+    /// Português-BR primeiro, depois original, depois o resto.
+    var priority: Int {
+        if lanCode.lowercased().hasPrefix("pt") { return 0 }
+        if original { return 1 }
+        return 2
+    }
+}
+
+struct MovieDetail {
+    let id: String
+    let title: String
+    let posterURL: URL?
+    let year: String?
+    let imdb: String?
+    let genre: String?
+    let description: String
+    let dubs: [Dub]
+}
+
+struct Category: Identifiable, Hashable {
+    let id = UUID()
+    let title: String
+    let movies: [Movie]
+}
+
+enum MovieTab: String, CaseIterable, Identifiable {
+    case movies = "2"
+    case shows = "5"
+    case anime = "8"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .movies: return "Filmes"
+        case .shows: return "Séries"
+        case .anime: return "Anime"
+        }
+    }
+}
+
 enum MovieBoxError: Error { case hostsExhausted, badResponse }
 
 actor MovieBoxClient {
@@ -84,6 +130,18 @@ actor MovieBoxClient {
         return Self.parseResources(data)
     }
 
+    func categories(tab: MovieTab) async throws -> [Category] {
+        await ensureInit()
+        let data = try await get("/wefeed-mobile-bff/tab-operating?page=1&tabId=\(tab.rawValue)&version=")
+        return Self.parseCategories(data)
+    }
+
+    func getDetails(subjectId: String) async throws -> MovieDetail {
+        await ensureInit()
+        let data = try await get("/wefeed-mobile-bff/subject-api/get?subjectId=\(subjectId)")
+        return Self.parseDetail(data, fallbackId: subjectId)
+    }
+
     // MARK: - Parsing
 
     static func parseMovies(_ data: [String: Any]) -> [Movie] {
@@ -120,6 +178,67 @@ actor MovieBoxClient {
         let stype = intVal(s["subjectType"])
         let imdb = stringVal(s["imdbRatingValue"])
         return Movie(id: id, title: title, posterURL: poster, year: year, subjectType: stype, imdb: imdb)
+    }
+
+    static func parseCategories(_ data: [String: Any]) -> [Category] {
+        guard let items = data["items"] as? [[String: Any]] else { return [] }
+        var out: [Category] = []
+        for it in items {
+            guard let subs = it["subjects"] as? [[String: Any]], !subs.isEmpty else { continue }
+            let title = (it["title"] as? String) ?? ""
+            if title.isEmpty { continue }
+            var movies: [Movie] = []
+            var seen = Set<String>()
+            for s in subs {
+                guard let m = movie(from: s), !seen.contains(m.id) else { continue }
+                seen.insert(m.id)
+                movies.append(m)
+            }
+            if !movies.isEmpty { out.append(Category(title: title, movies: movies)) }
+        }
+        return out
+    }
+
+    static func parseDetail(_ data: [String: Any], fallbackId: String) -> MovieDetail {
+        // A resposta pode vir em "subject" ou direto na raiz.
+        let s = (data["subject"] as? [String: Any]) ?? data
+        let id = stringVal(s["subjectId"]) ?? fallbackId
+        let title = (s["title"] as? String) ?? ""
+        var poster: URL?
+        if let cover = s["cover"] as? [String: Any], let u = cover["url"] as? String {
+            poster = URL(string: u)
+        }
+        var year: String?
+        if let rd = s["releaseDate"] as? String, rd.count >= 4 { year = String(rd.prefix(4)) }
+        let imdb = stringVal(s["imdbRatingValue"])
+        let description = (s["description"] as? String) ?? (s["synopsis"] as? String) ?? ""
+
+        var genre: String?
+        if let g = s["genre"] as? String, !g.isEmpty {
+            genre = g
+        } else if let arr = s["genres"] as? [Any] {
+            let names = arr.compactMap { item -> String? in
+                if let str = item as? String { return str }
+                if let d = item as? [String: Any] { return d["name"] as? String }
+                return nil
+            }
+            if !names.isEmpty { genre = names.joined(separator: ", ") }
+        }
+
+        var dubs: [Dub] = []
+        if let rawDubs = s["dubs"] as? [[String: Any]] ?? (data["dubs"] as? [[String: Any]]) {
+            for d in rawDubs {
+                guard let sid = stringVal(d["subjectId"]) else { continue }
+                let name = (d["lanName"] as? String) ?? (d["lanCode"] as? String) ?? "?"
+                let code = (d["lanCode"] as? String) ?? ""
+                let original = (d["original"] as? Bool) ?? false
+                dubs.append(Dub(subjectId: sid, lanName: name, lanCode: code, original: original))
+            }
+        }
+        dubs.sort { $0.priority < $1.priority }
+
+        return MovieDetail(id: id, title: title, posterURL: poster, year: year,
+                           imdb: imdb, genre: genre, description: description, dubs: dubs)
     }
 
     private static func parseResources(_ data: [String: Any]) -> [StreamOption] {

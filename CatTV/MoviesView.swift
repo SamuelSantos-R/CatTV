@@ -5,16 +5,19 @@ final class MovieStore: ObservableObject {
     @Published var movies: [Movie] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    @Published var searchActive = false
 
-    @Published var options: [StreamOption] = []
-    @Published var loadingOptions = false
-    @Published var optionsMovie: Movie?
+    @Published var tab: MovieTab = .movies
+    @Published var categories: [Category] = []
+    @Published var loadingCategories = false
 
     private let client = MovieBoxClient()
+    private var categoryCache: [MovieTab: [Category]] = [:]
 
     func search(_ query: String) async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        searchActive = true
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -26,24 +29,80 @@ final class MovieStore: ObservableObject {
         }
     }
 
-    func loadOptions(for movie: Movie) async {
-        optionsMovie = movie
+    func clearSearch() {
+        searchActive = false
+        movies = []
+        errorMessage = nil
+    }
+
+    func loadCategories(_ tab: MovieTab) async {
+        self.tab = tab
+        if let cached = categoryCache[tab] {
+            categories = cached
+            return
+        }
+        categories = []
+        loadingCategories = true
+        defer { loadingCategories = false }
+        let cats = (try? await client.categories(tab: tab)) ?? []
+        categoryCache[tab] = cats
+        categories = cats
+    }
+
+    func makeClient() -> MovieBoxClient { client }
+}
+
+@MainActor
+final class DetailStore: ObservableObject {
+    @Published var detail: MovieDetail?
+    @Published var loadingDetail = false
+
+    @Published var selectedDub: Dub?
+    @Published var options: [StreamOption] = []
+    @Published var loadingOptions = false
+
+    private let client: MovieBoxClient
+    private let baseMovie: Movie
+
+    init(movie: Movie, client: MovieBoxClient) {
+        self.baseMovie = movie
+        self.client = client
+    }
+
+    /// subjectId da dublagem escolhida, ou do próprio filme se não houver dubs.
+    private var activeSubjectId: String { selectedDub?.subjectId ?? baseMovie.id }
+
+    func load() async {
+        guard detail == nil else { return }
+        loadingDetail = true
+        defer { loadingDetail = false }
+        detail = try? await client.getDetails(subjectId: baseMovie.id)
+        // Idioma padrão: primeiro da lista (ptbr priorizado no parser).
+        selectedDub = detail?.dubs.first
+        await loadOptions()
+    }
+
+    func selectDub(_ dub: Dub?) async {
+        selectedDub = dub
+        await loadOptions()
+    }
+
+    func loadOptions() async {
         options = []
         loadingOptions = true
         defer { loadingOptions = false }
-        options = (try? await client.resources(subjectId: movie.id)) ?? []
+        options = (try? await client.resources(subjectId: activeSubjectId)) ?? []
     }
 
-    func clearOptions() {
-        optionsMovie = nil
-        options = []
+    /// Melhor opção h264 (evita tela preta em HEVC no A8), maior resolução.
+    var recommended: StreamOption? {
+        options.first(where: { !$0.isHEVC }) ?? options.first
     }
 }
 
 struct MoviesView: View {
     @StateObject private var store = MovieStore()
     @State private var query = ""
-    @State private var stream: StreamItem?
     @State private var searchTask: Task<Void, Never>?
 
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 40)]
@@ -52,26 +111,24 @@ struct MoviesView: View {
         NavigationStack {
             content
                 .navigationTitle("Filmes & Séries")
+                .navigationDestination(for: Movie.self) { movie in
+                    MovieDetailView(movie: movie, client: store.makeClient())
+                }
         }
         .searchable(text: $query, prompt: "Buscar filmes e séries")
         .onSubmit(of: .search) { runSearch(query) }
         .onChange(of: query) { newValue in
             searchTask?.cancel()
             let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if q.isEmpty { store.clearSearch(); return }
             guard q.count >= 2 else { return }
             searchTask = Task {
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 if !Task.isCancelled { await store.search(q) }
             }
         }
-        .sheet(item: $store.optionsMovie) { movie in
-            OptionsSheet(store: store, movie: movie) { option in
-                store.clearOptions()
-                stream = StreamItem(url: option.url, title: movie.title)
-            }
-        }
-        .fullScreenCover(item: $stream) { item in
-            PlayerView(streamURL: item.url)
+        .task {
+            if store.categories.isEmpty { await store.loadCategories(store.tab) }
         }
     }
 
@@ -82,6 +139,15 @@ struct MoviesView: View {
 
     @ViewBuilder
     private var content: some View {
+        if store.searchActive {
+            searchResults
+        } else {
+            browse
+        }
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
         if store.isLoading {
             ProgressView("Buscando...")
         } else if let error = store.errorMessage, store.movies.isEmpty {
@@ -89,24 +155,74 @@ struct MoviesView: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 56)).foregroundStyle(.secondary)
                 Text(error).foregroundStyle(.secondary)
             }
-        } else if store.movies.isEmpty {
-            VStack(spacing: 20) {
-                Image(systemName: "film.stack").font(.system(size: 64)).foregroundStyle(.secondary)
-                Text("Busca um filme ou série pra começar.").foregroundStyle(.secondary)
-            }
         } else {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 48) {
                     ForEach(store.movies) { movie in
-                        Button {
-                            Task { await store.loadOptions(for: movie) }
-                        } label: {
+                        NavigationLink(value: movie) {
                             MovieCard(movie: movie)
                         }
                         .buttonStyle(.card)
                     }
                 }
                 .padding(60)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var browse: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: Binding(
+                get: { store.tab },
+                set: { newTab in Task { await store.loadCategories(newTab) } }
+            )) {
+                ForEach(MovieTab.allCases) { t in Text(t.label).tag(t) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 60)
+            .padding(.top, 20)
+
+            if store.loadingCategories {
+                Spacer()
+                ProgressView("Carregando categorias...")
+                Spacer()
+            } else if store.categories.isEmpty {
+                Spacer()
+                Text("Não deu pra carregar as categorias.").foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 48) {
+                        ForEach(store.categories) { cat in
+                            CategoryRow(category: cat)
+                        }
+                    }
+                    .padding(.vertical, 40)
+                }
+            }
+        }
+    }
+}
+
+struct CategoryRow: View {
+    let category: Category
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(category.title)
+                .font(.title2).bold()
+                .padding(.horizontal, 60)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 40) {
+                    ForEach(category.movies) { movie in
+                        NavigationLink(value: movie) {
+                            MovieCard(movie: movie)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.horizontal, 60)
             }
         }
     }
@@ -118,7 +234,7 @@ struct MovieCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             AsyncImage(url: movie.posterURL) { image in
-                image.resizable().aspectRatio(2.0 / 3.0, contentMode: .fill)
+                image.resizable().scaledToFill()
             } placeholder: {
                 ZStack {
                     Color.gray.opacity(0.2)
@@ -140,47 +256,135 @@ struct MovieCard: View {
     }
 }
 
-struct OptionsSheet: View {
-    @ObservedObject var store: MovieStore
+struct MovieDetailView: View {
     let movie: Movie
-    let onPick: (StreamOption) -> Void
+    @StateObject private var store: DetailStore
+    @State private var stream: StreamItem?
+
+    init(movie: Movie, client: MovieBoxClient) {
+        self.movie = movie
+        _store = StateObject(wrappedValue: DetailStore(movie: movie, client: client))
+    }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if store.loadingOptions {
-                    ProgressView("Carregando qualidades...")
-                } else if store.options.isEmpty {
-                    Text("Sem fontes disponíveis pra este título.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    List(store.options) { option in
+        ScrollView {
+            HStack(alignment: .top, spacing: 48) {
+                AsyncImage(url: movie.posterURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ZStack {
+                        Color.gray.opacity(0.2)
+                        Image(systemName: "film").font(.system(size: 56)).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 300, height: 450)
+                .clipped()
+                .cornerRadius(16)
+
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(movie.title).font(.largeTitle).bold()
+
+                    metadataRow
+
+                    if store.loadingDetail {
+                        ProgressView()
+                    } else if let d = store.detail, !d.description.isEmpty {
+                        Text(d.description)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(6)
+                    }
+
+                    languagePicker
+                    qualitySection
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(60)
+        }
+        .task { await store.load() }
+        .fullScreenCover(item: $stream) { item in
+            PlayerView(streamURL: item.url)
+        }
+    }
+
+    @ViewBuilder
+    private var metadataRow: some View {
+        HStack(spacing: 20) {
+            if let year = movie.year { Label(year, systemImage: "calendar") }
+            if let imdb = store.detail?.imdb ?? movie.imdb, !imdb.isEmpty {
+                Label(imdb, systemImage: "star.fill").foregroundStyle(.yellow)
+            }
+            if let genre = store.detail?.genre { Text(genre) }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var languagePicker: some View {
+        if let dubs = store.detail?.dubs, dubs.count > 1 {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Idioma").font(.headline)
+                HStack(spacing: 16) {
+                    ForEach(dubs) { dub in
                         Button {
-                            onPick(option)
+                            Task { await store.selectDub(dub) }
                         } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(option.resolution)p")
-                                        .font(.headline)
-                                    Text(codecLabel(option))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(sizeLabel(option.sizeBytes))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(dub.lanName)
+                                .font(.callout)
+                                .padding(.horizontal, 8)
                         }
+                        .buttonStyle(.bordered)
+                        .tint(store.selectedDub?.subjectId == dub.subjectId ? .accentColor : .gray)
                     }
                 }
             }
-            .navigationTitle(movie.title)
+        }
+    }
+
+    @ViewBuilder
+    private var qualitySection: some View {
+        if store.loadingOptions {
+            ProgressView("Carregando qualidades...")
+        } else if store.options.isEmpty {
+            Text("Sem fontes disponíveis pra este título.")
+                .foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                if let best = store.recommended {
+                    Button {
+                        stream = StreamItem(url: best.url, title: movie.title)
+                    } label: {
+                        Label("Assistir  ·  \(best.resolution)p \(best.isHEVC ? "HEVC" : "H.264")",
+                              systemImage: "play.fill")
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                Text("Todas as qualidades").font(.headline)
+                ForEach(store.options) { option in
+                    Button {
+                        stream = StreamItem(url: option.url, title: movie.title)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(option.resolution)p").font(.headline)
+                                Text(codecLabel(option)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(sizeLabel(option.sizeBytes)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.card)
+                }
+            }
         }
     }
 
     private func codecLabel(_ o: StreamOption) -> String {
-        o.isHEVC ? "HEVC · pode travar no Apple TV HD" : "H.264 · recomendado"
+        o.isHEVC ? "HEVC · pode ficar tela preta no Apple TV HD" : "H.264 · recomendado"
     }
 
     private func sizeLabel(_ bytes: Int64) -> String {

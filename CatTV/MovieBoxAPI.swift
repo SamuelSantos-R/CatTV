@@ -68,7 +68,7 @@ enum MovieTab: String, CaseIterable, Identifiable {
         switch self {
         case .movies: return "Filmes"
         case .shows: return "Séries"
-        case .anime: return "Anime"
+        case .anime: return "Animes"
         }
     }
 }
@@ -92,8 +92,8 @@ actor MovieBoxClient {
     private var token: String?
     private let session: URLSession
 
-    private let userAgent = "com.community.oneroom/50020044 (Linux; U; Android 13; en_US; 23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
-    private let clientInfo = #"{"package_name":"com.community.oneroom","version_name":"3.0.03.0529.03","version_code":50020044,"os":"android","os_version":"13","install_ch":"ps","device_id":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6","install_store":"ps","gaid":"11111111-2222-3333-4444-555555555555","brand":"Redmi","model":"23078RKD5C","system_language":"en","net":"NETWORK_WIFI","region":"US","timezone":"America/New_York","sp_code":"40401","X-Play-Mode":"2"}"#
+    private let userAgent = "com.community.oneroom/50020044 (Linux; U; Android 13; pt_BR; 23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
+    private let clientInfo = #"{"package_name":"com.community.oneroom","version_name":"3.0.03.0529.03","version_code":50020044,"os":"android","os_version":"13","install_ch":"ps","device_id":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6","install_store":"ps","gaid":"11111111-2222-3333-4444-555555555555","brand":"Redmi","model":"23078RKD5C","system_language":"pt","net":"NETWORK_WIFI","region":"BR","timezone":"America/Sao_Paulo","sp_code":"72401","X-Play-Mode":"2"}"#
     private let spoofedIP: String
 
     init() {
@@ -101,7 +101,8 @@ actor MovieBoxClient {
         cfg.timeoutIntervalForRequest = 15
         cfg.waitsForConnectivity = true
         self.session = URLSession(configuration: cfg)
-        let prefixes = ["103.241", "49.36", "117.195", "106.198", "122.162", "157.32", "182.70"]
+        // Faixas de IP brasileiras — conteúdo/idioma seguem a região.
+        let prefixes = ["189.6", "177.32", "179.108", "191.240", "200.147", "201.6", "138.94"]
         let p = prefixes.randomElement()!
         self.spoofedIP = "\(p).\(Int.random(in: 1...254)).\(Int.random(in: 1...254))"
     }
@@ -168,7 +169,8 @@ actor MovieBoxClient {
 
     private static func movie(from s: [String: Any]) -> Movie? {
         guard let id = stringVal(s["subjectId"]) ?? stringVal(s["id"]),
-              let title = s["title"] as? String, !title.isEmpty else { return nil }
+              let rawTitle = s["title"] as? String, !rawTitle.isEmpty else { return nil }
+        let title = cleanTitle(rawTitle)
         var poster: URL?
         if let cover = s["cover"] as? [String: Any], let u = cover["url"] as? String {
             poster = URL(string: u)
@@ -203,7 +205,7 @@ actor MovieBoxClient {
         // A resposta pode vir em "subject" ou direto na raiz.
         let s = (data["subject"] as? [String: Any]) ?? data
         let id = stringVal(s["subjectId"]) ?? fallbackId
-        let title = (s["title"] as? String) ?? ""
+        let title = cleanTitle((s["title"] as? String) ?? "")
         var poster: URL?
         if let cover = s["cover"] as? [String: Any], let u = cover["url"] as? String {
             poster = URL(string: u)
@@ -259,6 +261,13 @@ actor MovieBoxClient {
             if a.isHEVC != b.isHEVC { return !a.isHEVC }
             return a.resolution > b.resolution
         }
+    }
+
+    /// Remove sufixo de idioma tipo " [Portuguese]" / " [Hindi]" do título.
+    static func cleanTitle(_ t: String) -> String {
+        guard let open = t.lastIndex(of: "["), t.hasSuffix("]") else { return t }
+        let cleaned = String(t[..<open]).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? t : cleaned
     }
 
     private static func stringVal(_ v: Any?) -> String? {
@@ -336,6 +345,7 @@ actor MovieBoxClient {
         var headers: [String: String] = [
             "User-Agent": userAgent,
             "Accept": "application/json",
+            "Accept-Language": "pt-BR",
             "Content-Type": "application/json",
             "Connection": "keep-alive",
             "X-Client-Token": clientToken(ts),

@@ -110,7 +110,8 @@ struct MoviesView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Filmes & Séries")
+                .navigationTitle("")
+                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Movie.self) { movie in
                     MovieDetailView(movie: movie, client: store.makeClient())
                 }
@@ -122,8 +123,9 @@ struct MoviesView: View {
             let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if q.isEmpty { store.clearSearch(); return }
             guard q.count >= 2 else { return }
+            // Debounce longo: só busca quando parar de digitar (evita apagar texto).
             searchTask = Task {
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
                 if !Task.isCancelled { await store.search(q) }
             }
         }
@@ -181,7 +183,8 @@ struct MoviesView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 60)
-            .padding(.top, 20)
+            .padding(.top, 40)
+            .padding(.bottom, 12)
 
             if store.loadingCategories {
                 Spacer()
@@ -232,7 +235,7 @@ struct MovieCard: View {
     let movie: Movie
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: movie.posterURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
@@ -248,11 +251,17 @@ struct MovieCard: View {
             Text(movie.title)
                 .font(.caption)
                 .lineLimit(2)
-            if let year = movie.year {
-                Text(year).font(.caption2).foregroundStyle(.secondary)
-            }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 220, height: 46, alignment: .topLeading)
+
+            Text(movie.year ?? " ")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 220, alignment: .leading)
         }
-        .frame(width: 220)
+        .frame(width: 220, alignment: .leading)
+        .padding(.bottom, 8)
     }
 }
 

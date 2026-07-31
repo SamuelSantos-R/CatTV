@@ -226,7 +226,15 @@ struct CategoryRow: View {
     }
 }
 
-/// NavigationLink focável que mantém o card arredondado no foco (sem o "quadrado" do CardButtonStyle).
+/// ButtonStyle "cru": só devolve a label, sem o realce retangular que o tvOS
+/// aplica mesmo com .plain/.card. Assim o foco é 100% desenhado por nós.
+struct FlatButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+/// NavigationLink focável que mantém o card arredondado no foco (sem o "quadrado" do sistema).
 struct PosterLink: View {
     let movie: Movie
     @FocusState private var focused: Bool
@@ -235,7 +243,7 @@ struct PosterLink: View {
         NavigationLink(value: movie) {
             MovieCard(movie: movie, focused: focused)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FlatButtonStyle())
         .focused($focused)
     }
 }

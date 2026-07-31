@@ -71,7 +71,7 @@ struct ChannelTile: View {
         Button(action: action) {
             card
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FlatButtonStyle())
         .focused($focused)
     }
 

@@ -44,6 +44,7 @@ struct MoviesView: View {
     @StateObject private var store = MovieStore()
     @State private var query = ""
     @State private var stream: StreamItem?
+    @State private var searchTask: Task<Void, Never>?
 
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 40)]
 
@@ -53,7 +54,16 @@ struct MoviesView: View {
                 .navigationTitle("Filmes & Séries")
         }
         .searchable(text: $query, prompt: "Buscar filmes e séries")
-        .onSubmit(of: .search) { Task { await store.search(query) } }
+        .onSubmit(of: .search) { runSearch(query) }
+        .onChange(of: query) { newValue in
+            searchTask?.cancel()
+            let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard q.count >= 2 else { return }
+            searchTask = Task {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if !Task.isCancelled { await store.search(q) }
+            }
+        }
         .sheet(item: $store.optionsMovie) { movie in
             OptionsSheet(store: store, movie: movie) { option in
                 store.clearOptions()
@@ -63,6 +73,11 @@ struct MoviesView: View {
         .fullScreenCover(item: $stream) { item in
             PlayerView(streamURL: item.url)
         }
+    }
+
+    private func runSearch(_ q: String) {
+        searchTask?.cancel()
+        searchTask = Task { await store.search(q) }
     }
 
     @ViewBuilder

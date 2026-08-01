@@ -206,12 +206,11 @@ struct TabChip: View {
         Button(action: action) {
             Text(title)
                 .font(.callout).fontWeight(.semibold)
-                .foregroundStyle(selected ? .white : .secondary)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 9)
-                .background(Capsule().fill(selected ? Color.accentColor
-                                                    : Color.white.opacity(focused ? 0.20 : 0.001)))
-                .overlay(Capsule().strokeBorder(.white.opacity(focused && !selected ? 0.7 : 0), lineWidth: 2))
+                .background(Capsule().fill(.white.opacity(selected ? 0.26 : 0.001)))
+                .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
         }
         .buttonStyle(FlatButtonStyle())
         .focused($focused)
@@ -364,15 +363,15 @@ struct ChoiceChip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.caption).fontWeight(.semibold)
-                .lineLimit(1).fixedSize()
-                .foregroundStyle(selected ? .white : .secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(selected ? Color.accentColor
-                                                    : Color.white.opacity(focused ? 0.20 : 0.08)))
-                .overlay(Capsule().strokeBorder(.white.opacity(focused && !selected ? 0.7 : 0), lineWidth: 2))
+            HStack(spacing: 6) {
+                if selected { Image(systemName: "checkmark").font(.caption2).fontWeight(.bold) }
+                Text(title).font(.caption).fontWeight(.semibold).lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(.white.opacity(selected ? 0.26 : 0.12)))
+            .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
         }
         .buttonStyle(FlatButtonStyle())
         .focused($focused)
@@ -394,7 +393,8 @@ struct WatchButton: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
-                .background(Capsule().fill(focused ? Color.accentColor : Color.accentColor.opacity(0.85)))
+                .background(Capsule().fill(.white.opacity(focused ? 0.24 : 0.14)))
+                .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
         }
         .buttonStyle(FlatButtonStyle())
         .focused($focused)
@@ -422,17 +422,17 @@ struct QualityChip: View {
                             .font(.caption2).foregroundStyle(.yellow)
                     }
                 }
-                Text(codec).font(.caption2).foregroundStyle(.secondary)
-                if !size.isEmpty { Text(size).font(.caption2).foregroundStyle(.secondary) }
+                Text(codec).font(.caption2).foregroundStyle(.white.opacity(0.7))
+                if !size.isEmpty { Text(size).font(.caption2).foregroundStyle(.white.opacity(0.7)) }
             }
             .frame(width: 120, alignment: .leading)
+            .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .foregroundStyle(focused ? .white : .primary)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.white.opacity(focused ? 0.20 : 0.08)))
+                .fill(.white.opacity(focused ? 0.22 : 0.10)))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(focused ? 0.85 : 0), lineWidth: 2))
+                .strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
         }
         .buttonStyle(FlatButtonStyle())
         .focused($focused)
@@ -461,10 +461,11 @@ struct BackButton: View {
                 Text("Voltar")
             }
             .font(.callout).fontWeight(.semibold)
-            .foregroundStyle(focused ? .white : .secondary)
+            .foregroundStyle(.white)
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(Capsule().fill(.white.opacity(focused ? 0.22 : 0.10)))
+            .background(Capsule().fill(.white.opacity(focused ? 0.24 : 0.12)))
+            .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
         }
         .buttonStyle(FlatButtonStyle())
         .focused($focused)
@@ -568,20 +569,21 @@ struct MovieDetailView: View {
                             Text(d.description)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(4)
+                                .lineLimit(5)
                         }
-
-                        languagePicker
-                        qualitySection
                     }
                     Spacer(minLength: 0)
                 }
+
+                languagePicker
+                qualitySection
             }
             .padding(.horizontal, 60)
             .padding(.top, 30)
             .padding(.bottom, 50)
         }
         .task { await store.load() }
+        .onExitCommand { dismiss() }
         .fullScreenCover(item: $stream) { item in
             PlayerView(streamURL: item.url)
         }
@@ -606,7 +608,7 @@ struct MovieDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Idioma").font(.subheadline).fontWeight(.semibold)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         ForEach(dubs) { dub in
                             ChoiceChip(title: dub.displayName,
                                        selected: store.selectedDub?.subjectId == dub.subjectId) {
@@ -614,7 +616,8 @@ struct MovieDetailView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 4)
                 }
             }
         }
@@ -629,7 +632,7 @@ struct MovieDetailView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let best = store.recommended {
                     WatchButton(label: "Assistir · \(best.resolution)p \(best.isHEVC ? "HEVC" : "H.264")") {
                         stream = StreamItem(url: best.url, title: movie.title)
@@ -638,7 +641,7 @@ struct MovieDetailView: View {
 
                 Text("Todas as qualidades").font(.subheadline).fontWeight(.semibold)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         ForEach(store.options) { option in
                             QualityChip(resolution: "\(option.resolution)p",
                                         codec: option.isHEVC ? "HEVC" : "H.264",
@@ -648,7 +651,8 @@ struct MovieDetailView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 4)
                 }
             }
         }

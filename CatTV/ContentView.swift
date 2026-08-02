@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum Theme {
+    /// Toda tela pinta este fundo. Em tvOS a view empilhada não ganha fundo do
+    /// sistema, e deixar o padrão em umas e preto em outras destoava.
+    static let background = Color(red: 0.07, green: 0.08, blue: 0.10)
+}
+
 struct ContentView: View {
     var body: some View {
         TabView {
@@ -19,9 +25,12 @@ struct LiveTVView: View {
 
     var body: some View {
         NavigationStack {
-            content
-                .navigationTitle("")
-                .toolbar(.hidden, for: .navigationBar)
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                content
+            }
+            .navigationTitle("")
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task {
             if store.channels.isEmpty { await store.load() }

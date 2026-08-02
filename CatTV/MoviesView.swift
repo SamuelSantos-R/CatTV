@@ -2,38 +2,12 @@ import SwiftUI
 
 @MainActor
 final class MovieStore: ObservableObject {
-    @Published var movies: [Movie] = []
-    @Published var isLoading = false
-    @Published var errorMessage: String?
-    @Published var searchActive = false
-
     @Published var tab: MovieTab = .movies
     @Published var categories: [Category] = []
     @Published var loadingCategories = false
 
     private let client = MovieBoxClient()
     private var categoryCache: [MovieTab: [Category]] = [:]
-
-    func search(_ query: String) async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        searchActive = true
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            movies = try await client.search(q)
-            if movies.isEmpty { errorMessage = "Nada encontrado para \"\(q)\"." }
-        } catch {
-            errorMessage = "Falha na busca. Tenta de novo."
-        }
-    }
-
-    func clearSearch() {
-        searchActive = false
-        movies = []
-        errorMessage = nil
-    }
 
     func loadCategories(_ tab: MovieTab) async {
         self.tab = tab
@@ -52,6 +26,52 @@ final class MovieStore: ObservableObject {
     func makeClient() -> MovieBoxClient { client }
 }
 
+/// Store à parte da busca. Compartilhar o da home fazia cada tecla republicar
+/// estado pra todas as fileiras de pôsteres atrás do teclado, e o A8 engasgava.
+@MainActor
+final class SearchStore: ObservableObject {
+    @Published private(set) var movies: [Movie] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var message: String?
+
+    let client: MovieBoxClient
+    private var inflight: Task<Void, Never>?
+
+    init(client: MovieBoxClient) { self.client = client }
+
+    func schedule(_ raw: String) {
+        inflight?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2 else {
+            if q.isEmpty { movies = []; message = nil; isLoading = false }
+            return
+        }
+        inflight = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.run(q)
+        }
+    }
+
+    func submit(_ raw: String) {
+        inflight?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        inflight = Task { [weak self] in await self?.run(q) }
+    }
+
+    private func run(_ q: String) async {
+        isLoading = true
+        let found = (try? await client.search(q)) ?? []
+        guard !Task.isCancelled else { return }
+        isLoading = false
+        // Os resultados velhos ficam na tela até chegarem os novos, senão a grade
+        // some e volta a cada letra.
+        movies = found
+        message = found.isEmpty ? "Nada encontrado para \"\(q)\"." : nil
+    }
+}
+
 @MainActor
 final class DetailStore: ObservableObject {
     @Published var detail: MovieDetail?
@@ -64,12 +84,12 @@ final class DetailStore: ObservableObject {
     @Published var isEpisodic = false
     @Published var resolutions: [Int] = []
     @Published var selectedResolution: Int?
-    @Published var hasMoreEpisodes = false
-    @Published var loadingMore = false
+    @Published var seasons: [Int] = []
+    @Published var selectedSeason: Int?
 
+    private var episodesPerResolution: [Int: Int] = [:]
     private let client: MovieBoxClient
     private let baseMovie: Movie
-    private var page = 1
 
     init(movie: Movie, client: MovieBoxClient) {
         self.baseMovie = movie
@@ -87,6 +107,23 @@ final class DetailStore: ObservableObject {
         // Idioma padrão: primeiro da lista (ptbr priorizado no parser).
         selectedDub = detail?.dubs.first
         await loadOptions()
+        if !Decoder.supportsHEVC { await switchToPlayableDub() }
+    }
+
+    /// Uma dublagem pode vir 100% HEVC — sem decodificador isso é tela preta em
+    /// toda qualidade. O mesmo título costuma ter H.264 em outro idioma.
+    private func switchToPlayableDub() async {
+        guard !options.isEmpty, options.allSatisfy(\.isHEVC) else { return }
+        let original = selectedDub
+        for dub in (detail?.dubs ?? []) where dub.subjectId != original?.subjectId {
+            selectedDub = dub
+            selectedResolution = nil
+            await loadOptions()
+            if options.contains(where: { !$0.isHEVC }) { return }
+        }
+        selectedDub = original
+        selectedResolution = nil
+        await loadOptions()
     }
 
     func selectDub(_ dub: Dub?) async {
@@ -97,11 +134,15 @@ final class DetailStore: ObservableObject {
 
     func selectResolution(_ resolution: Int) async {
         selectedResolution = resolution
-        await reload(resolution: resolution)
+        apply(await fetch(resolution: resolution))
+    }
+
+    func selectSeason(_ season: Int) {
+        selectedSeason = season
     }
 
     func loadOptions() async {
-        var set = await fetch(resolution: selectedResolution, page: 1)
+        var set = await fetch(resolution: selectedResolution)
 
         // Série/anime: sem o parâmetro a API só devolve 360p, então subimos pra melhor
         // qualidade disponível — e caímos uma faixa se ela só existir em HEVC.
@@ -110,54 +151,61 @@ final class DetailStore: ObservableObject {
             // `collectionResolutions` nem sempre lista 1080, mas o parâmetro aceita.
             let candidates = Array(Set([1080] + set.resolutions)).sorted(by: >)
             for candidate in candidates where candidate > current {
-                let better = await fetch(resolution: candidate, page: 1)
+                let better = await fetch(resolution: candidate)
                 guard !better.options.isEmpty else { continue }
-                if better.options.allSatisfy(\.isHEVC) { continue }
+                if !Decoder.supportsHEVC, better.options.allSatisfy(\.isHEVC) { continue }
                 selectedResolution = candidate
                 set = better
                 break
             }
         }
-        apply(set, replacing: true)
+        apply(set)
     }
 
-    func loadMoreEpisodes() async {
-        guard hasMoreEpisodes, !loadingMore else { return }
-        loadingMore = true
-        defer { loadingMore = false }
-        page += 1
-        apply(await fetch(resolution: selectedResolution, page: page), replacing: false)
-    }
-
-    private func reload(resolution: Int?) async {
-        apply(await fetch(resolution: resolution, page: 1), replacing: true)
-    }
-
-    private func fetch(resolution: Int?, page: Int) async -> ResourceSet {
-        loadingOptions = page == 1
+    private func fetch(resolution: Int?) async -> ResourceSet {
+        loadingOptions = true
         defer { loadingOptions = false }
-        return (try? await client.resources(subjectId: activeSubjectId,
-                                            resolution: resolution, page: page)) ?? .empty
+        return (try? await client.allEpisodes(subjectId: activeSubjectId,
+                                              resolution: resolution)) ?? .empty
     }
 
-    private func apply(_ set: ResourceSet, replacing: Bool) {
-        if replacing {
-            page = 1
-            options = set.options
-            isEpisodic = set.isEpisodic
-            if selectedResolution == nil { selectedResolution = set.options.first?.resolution }
-            var available = set.resolutions
-            if let chosen = selectedResolution, !available.contains(chosen) { available.append(chosen) }
-            resolutions = available.sorted(by: >)
-        } else {
-            options += set.options
-        }
-        hasMoreEpisodes = set.hasMore
+    private func apply(_ set: ResourceSet) {
+        options = set.options
+        isEpisodic = set.isEpisodic
+        if selectedResolution == nil { selectedResolution = set.options.first?.resolution }
+
+        var available = set.resolutions
+        if let chosen = selectedResolution, !available.contains(chosen) { available.append(chosen) }
+        resolutions = available.sorted(by: >)
+        episodesPerResolution = set.episodesPerResolution
+
+        seasons = set.seasons
+        if selectedSeason == nil || !seasons.contains(selectedSeason!) { selectedSeason = seasons.first }
+    }
+
+    /// Episódios da temporada em foco (ou tudo, quando a série não separa temporadas).
+    var visibleEpisodes: [StreamOption] {
+        guard let season = selectedSeason, seasons.count > 1 else { return options }
+        return options.filter { $0.season == season }
+    }
+
+    /// Quantos episódios aquela resolução cobre — varia bastante entre elas.
+    func episodeCount(for resolution: Int) -> Int? {
+        guard isEpisodic, let n = episodesPerResolution[resolution], n > 0 else { return nil }
+        return n
     }
 
     /// Melhor opção h264 (evita tela preta em HEVC no A8), maior resolução.
     var recommended: StreamOption? {
-        options.first(where: { !$0.isHEVC }) ?? options.first
+        let pool = visibleEpisodes
+        return pool.first(where: { !$0.isHEVC }) ?? pool.first
+    }
+
+    /// Episódios seguintes, pra emendar sozinho no fim da reprodução. O teto existe
+    /// porque cada item enfileirado é um objeto vivo na memória do A8.
+    func upcoming(after option: StreamOption) -> [URL] {
+        guard isEpisodic, let i = options.firstIndex(where: { $0.id == option.id }) else { return [] }
+        return options[(i + 1)...].prefix(12).map(\.url)
     }
 }
 
@@ -167,18 +215,21 @@ struct MoviesView: View {
 
     var body: some View {
         NavigationStack {
-            browse
-                .navigationTitle("")
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Movie.self) { movie in
-                    MovieDetailView(movie: movie, client: store.makeClient())
-                }
-                .navigationDestination(for: Category.self) { cat in
-                    CategoryFullView(category: cat)
-                }
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                browse
+            }
+            .navigationTitle("")
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Movie.self) { movie in
+                MovieDetailView(movie: movie, client: store.makeClient())
+            }
+            .navigationDestination(for: Category.self) { cat in
+                CategoryFullView(category: cat)
+            }
         }
         .fullScreenCover(isPresented: $showSearch) {
-            SearchView(store: store)
+            SearchView(client: store.makeClient())
         }
         .task {
             if store.categories.isEmpty { await store.loadCategories(store.tab) }
@@ -282,55 +333,49 @@ struct TabChip: View {
 
 /// Tela de busca dedicada — o teclado A-Z do tvOS só aparece aqui, não no browse/detalhe.
 struct SearchView: View {
-    @ObservedObject var store: MovieStore
+    @StateObject private var store: SearchStore
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var searchTask: Task<Void, Never>?
 
     private let columns = [GridItem(.adaptive(minimum: 180), spacing: 32)]
+
+    init(client: MovieBoxClient) {
+        _store = StateObject(wrappedValue: SearchStore(client: client))
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                // Sem uma camada opaca o fullScreenCover deixa o browse aparecer atrás do teclado.
-                Color.black.ignoresSafeArea()
+                Theme.background.ignoresSafeArea()
 
-                if store.isLoading {
-                    ProgressView("Buscando...")
-                } else if let error = store.errorMessage, store.movies.isEmpty {
-                    placeholder(text: error)
-                } else if store.movies.isEmpty {
-                    placeholder(text: "Digite pra buscar filmes, séries e animes.")
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 32) {
-                            ForEach(store.movies) { movie in PosterLink(movie: movie) }
-                        }
-                        .padding(40)
+                // A grade fica sempre montada: trocar a raiz da view a cada letra
+                // reconstruía o campo de busca e fazia o teclado piscar.
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 32) {
+                        ForEach(store.movies) { movie in PosterLink(movie: movie) }
                     }
+                    .padding(40)
+                }
+                .opacity(store.movies.isEmpty ? 0 : 1)
+
+                if store.movies.isEmpty {
+                    placeholder(text: store.message ?? "Digite pra buscar filmes, séries e animes.")
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if store.isLoading {
+                    ProgressView().padding(40)
                 }
             }
             .searchable(text: $query, prompt: "Buscar filmes e séries")
             .navigationTitle("")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Movie.self) { movie in
-                MovieDetailView(movie: movie, client: store.makeClient())
+                MovieDetailView(movie: movie, client: store.client)
             }
         }
-        .onSubmit(of: .search) {
-            searchTask?.cancel()
-            searchTask = Task { await store.search(query) }
-        }
-        .onChange(of: query) { newValue in
-            searchTask?.cancel()
-            let q = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if q.isEmpty { store.clearSearch(); return }
-            guard q.count >= 2 else { return }
-            searchTask = Task {
-                try? await Task.sleep(nanoseconds: 1_100_000_000)
-                if !Task.isCancelled { await store.search(q) }
-            }
-        }
+        .onSubmit(of: .search) { store.submit(query) }
+        .onChange(of: query) { store.schedule($0) }
         .onExitCommand { dismiss() }
     }
 
@@ -401,7 +446,7 @@ struct CategoryFullView: View {
     var body: some View {
         ZStack {
             // tvOS não dá fundo à view empilhada: sem isto o browse continua desenhado atrás.
-            Color.black.ignoresSafeArea()
+            Theme.background.ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -603,7 +648,7 @@ struct MovieDetailView: View {
     var body: some View {
         ZStack {
             // tvOS não dá fundo à view empilhada: sem isto o browse continua desenhado atrás.
-            Color.black.ignoresSafeArea()
+            Theme.background.ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -641,7 +686,7 @@ struct MovieDetailView: View {
         .task { await store.load() }
         .onExitCommand { dismiss() }
         .fullScreenCover(item: $stream) { item in
-            PlayerView(streamURL: item.url)
+            PlayerView(streamURL: item.url, upNext: item.upNext)
         }
     }
 
@@ -690,12 +735,11 @@ struct MovieDetailView: View {
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 if let best = store.recommended {
-                    WatchButton(label: watchLabel(best)) {
-                        stream = StreamItem(url: best.url, title: movie.title)
-                    }
+                    WatchButton(label: watchLabel(best)) { play(best) }
                 }
                 if store.isEpisodic {
                     resolutionPicker
+                    seasonPicker
                     episodeList
                 } else {
                     qualityList
@@ -705,7 +749,7 @@ struct MovieDetailView: View {
     }
 
     private func watchLabel(_ option: StreamOption) -> String {
-        let codec = option.isHEVC ? "HEVC (pode travar)" : "H.264"
+        let codec = option.isHEVC ? (Decoder.supportsHEVC ? "HEVC" : "HEVC (sem imagem aqui)") : "H.264"
         let prefix = store.isEpisodic ? "Assistir \(option.episodeLabel)" : "Assistir"
         return "\(prefix) · \(option.resolution)p \(codec)"
     }
@@ -718,8 +762,36 @@ struct MovieDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(store.resolutions, id: \.self) { res in
-                            ChoiceChip(title: "\(res)p", selected: store.selectedResolution == res) {
+                            // O catálogo encolhe nas resoluções altas, então o número de
+                            // episódios entra no chip pra escolha ser consciente.
+                            ChoiceChip(title: resolutionLabel(res),
+                                       selected: store.selectedResolution == res) {
                                 Task { await store.selectResolution(res) }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 4)
+                }
+            }
+        }
+    }
+
+    private func resolutionLabel(_ res: Int) -> String {
+        guard let n = store.episodeCount(for: res) else { return "\(res)p" }
+        return "\(res)p · \(n) ep"
+    }
+
+    @ViewBuilder
+    private var seasonPicker: some View {
+        if store.seasons.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Temporada").font(.subheadline).fontWeight(.semibold)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(store.seasons, id: \.self) { se in
+                            ChoiceChip(title: "T\(se)", selected: store.selectedSeason == se) {
+                                store.selectSeason(se)
                             }
                         }
                     }
@@ -735,15 +807,9 @@ struct MovieDetailView: View {
             Text("Episódios").font(.subheadline).fontWeight(.semibold)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
-                    ForEach(store.options) { ep in
+                    ForEach(store.visibleEpisodes) { ep in
                         ChoiceChip(title: ep.episodeLabel, selected: false) {
-                            stream = StreamItem(url: ep.url, title: "\(movie.title) \(ep.episodeLabel)")
-                        }
-                    }
-                    if store.hasMoreEpisodes {
-                        ChoiceChip(title: store.loadingMore ? "Carregando..." : "Mais episódios",
-                                   selected: false) {
-                            Task { await store.loadMoreEpisodes() }
+                            play(ep)
                         }
                     }
                 }
@@ -751,6 +817,13 @@ struct MovieDetailView: View {
                 .padding(.horizontal, 4)
             }
         }
+    }
+
+    private func play(_ option: StreamOption) {
+        let label = store.isEpisodic ? " \(option.episodeLabel)" : ""
+        stream = StreamItem(url: option.url,
+                            title: movie.title + label,
+                            upNext: store.upcoming(after: option))
     }
 
     private var qualityList: some View {
@@ -762,7 +835,7 @@ struct MovieDetailView: View {
                         QualityChip(resolution: "\(option.resolution)p",
                                     codec: option.isHEVC ? "HEVC" : "H.264",
                                     size: sizeLabel(option.sizeBytes),
-                                    warn: option.isHEVC) {
+                                    warn: option.isHEVC && !Decoder.supportsHEVC) {
                             stream = StreamItem(url: option.url, title: movie.title)
                         }
                     }

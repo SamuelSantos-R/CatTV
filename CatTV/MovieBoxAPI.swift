@@ -30,17 +30,34 @@ struct StreamOption: Identifiable, Hashable {
 struct ResourceSet {
     let options: [StreamOption]
     let resolutions: [Int]
+    /// Quantos episódios existem em cada resolução — não é o mesmo número em todas.
+    /// Jujutsu Kaisen tem 58 episódios em 720p e só 14 em 1080p.
+    let episodesPerResolution: [Int: Int]
     let totalEpisodes: Int
     let hasMore: Bool
 
     var isEpisodic: Bool { totalEpisodes > 1 }
-    static let empty = ResourceSet(options: [], resolutions: [], totalEpisodes: 0, hasMore: false)
+    var seasons: [Int] { Array(Set(options.map(\.season))).filter { $0 > 0 }.sorted() }
+
+    static let empty = ResourceSet(options: [], resolutions: [], episodesPerResolution: [:],
+                                   totalEpisodes: 0, hasMore: false)
+
+    func merging(_ other: ResourceSet) -> ResourceSet {
+        ResourceSet(options: options + other.options,
+                    resolutions: resolutions.isEmpty ? other.resolutions : resolutions,
+                    episodesPerResolution: episodesPerResolution.isEmpty ? other.episodesPerResolution
+                                                                         : episodesPerResolution,
+                    totalEpisodes: max(totalEpisodes, other.totalEpisodes),
+                    hasMore: other.hasMore)
+    }
 }
 
 struct StreamItem: Identifiable {
     let id = UUID()
     let url: URL
     let title: String
+    /// Episódios seguintes, tocados em sequência sem o usuário voltar pro detalhe.
+    var upNext: [URL] = []
 }
 
 struct Dub: Identifiable, Hashable {
@@ -162,6 +179,20 @@ actor MovieBoxClient {
         return Self.parseResources(try await get(path))
     }
 
+    /// A lista vem paginada de 20 e o parâmetro `se` é ignorado pela API, então o
+    /// seletor de temporada só existe depois de baixar tudo e agrupar aqui.
+    func allEpisodes(subjectId: String, resolution: Int?) async throws -> ResourceSet {
+        var acc = try await resources(subjectId: subjectId, resolution: resolution, page: 1)
+        var page = 1
+        while acc.hasMore, page < 12 {
+            page += 1
+            let next = try await resources(subjectId: subjectId, resolution: resolution, page: page)
+            guard !next.options.isEmpty else { break }
+            acc = acc.merging(next)
+        }
+        return acc
+    }
+
     func categories(tab: MovieTab) async throws -> [Category] {
         await ensureInit()
         let data = try await get("/wefeed-mobile-bff/tab-operating?page=1&tabId=\(tab.rawValue)&version=")
@@ -238,9 +269,9 @@ actor MovieBoxClient {
         }
     }
 
-    /// Máx. de categorias e de filmes por categoria — segura a memória do Apple TV HD (A8).
+    /// Teto de fileiras — segura a memória do Apple TV HD (A8). A fileira só desenha os
+    /// primeiros, então a categoria guarda o gênero inteiro pro "Ver mais".
     static let maxCategories = 11
-    static let maxMoviesPerCategory = 30
     private static let minMoviesPerCategory = 6
     private static let trendingSize = 14
 
@@ -295,7 +326,7 @@ actor MovieBoxClient {
         }
         for key in ordered {
             guard let ms = buckets[key], ms.count >= minMoviesPerCategory else { continue }
-            out.append(Category(title: key, movies: Array(ms.prefix(maxMoviesPerCategory))))
+            out.append(Category(title: key, movies: ms))
             if out.count >= maxCategories { break }
         }
         return out
@@ -361,21 +392,31 @@ actor MovieBoxClient {
 
         let total = intVal(data["totalEpisode"])
         let hasMore = ((data["pager"] as? [String: Any])?["hasMore"] as? Bool) ?? false
-        var resolutions = ((data["collectionResolutions"] as? [[String: Any]]) ?? [])
-            .map { intVal($0["resolution"]) }
+
+        let collection = (data["collectionResolutions"] as? [[String: Any]]) ?? []
+        var perResolution: [Int: Int] = [:]
+        for c in collection where intVal(c["resolution"]) > 0 {
+            perResolution[intVal(c["resolution"])] = intVal(c["epNum"])
+        }
+        var resolutions = collection.map { intVal($0["resolution"]) }
         if resolutions.isEmpty { resolutions = out.map(\.resolution) }
         resolutions = Array(Set(resolutions.filter { $0 > 0 })).sorted(by: >)
 
-        if total > 1 {
-            out.sort { ($0.season, $0.episode) < ($1.season, $1.episode) }
-        } else {
-            // A1625 (A8) tem HEVC só por software: prioriza h264, depois maior resolução.
-            out.sort { a, b in
-                if a.isHEVC != b.isHEVC { return !a.isHEVC }
-                return a.resolution > b.resolution
-            }
+        // Sem decodificador HEVC o h264 tem que vir primeiro; depois a maior resolução.
+        out.sort { a, b in
+            if a.isHEVC != b.isHEVC { return !a.isHEVC }
+            return a.resolution > b.resolution
         }
-        return ResourceSet(options: out, resolutions: resolutions, totalEpisodes: total, hasMore: hasMore)
+        if total > 1 {
+            // O mesmo episódio aparece várias vezes, uma por fonte. Fica a primeira,
+            // que a ordenação acima já deixou como a melhor.
+            var seen = Set<[Int]>()
+            out = out.filter { seen.insert([$0.season, $0.episode]).inserted }
+            out.sort { ($0.season, $0.episode) < ($1.season, $1.episode) }
+        }
+        return ResourceSet(options: out, resolutions: resolutions,
+                           episodesPerResolution: perResolution,
+                           totalEpisodes: total, hasMore: hasMore)
     }
 
     /// Remove sufixo de idioma tipo " [Portuguese]" / " [Hindi]" do título.

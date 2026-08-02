@@ -3,11 +3,6 @@ name: Build unsigned CatTV IPA
 on:
   push:
     branches: [ main ]
-    # A playlist é regerada todo dia por outro workflow; o app baixa ela em
-    # runtime, então não precisa de build novo.
-    paths-ignore:
-      - 'playlist/**'
-      - 'scripts/**'
   workflow_dispatch:
 
 jobs:

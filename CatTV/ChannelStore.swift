@@ -6,11 +6,11 @@ final class ChannelStore: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
 
-    /// A primeira é gerada todo dia pelo Actions testando canal por canal — metade
-    /// do que a lista pública anuncia aponta pra servidor morto. A segunda é o
-    /// original cru, caso o repositório esteja fora do ar.
+    /// A primeira é gerada todo dia testando canal por canal — metade do que a lista
+    /// pública anuncia aponta pra servidor morto. A segunda é o original cru, caso o
+    /// repositório esteja fora do ar.
     private let playlistURLs = [
-        URL(string: "https://raw.githubusercontent.com/SamuelSantos-R/CatTV/main/playlist/br.m3u")!,
+        URL(string: "https://raw.githubusercontent.com/SamuelSantos-R/cattv-playlist/main/playlist/br.m3u")!,
         URL(string: "https://iptv-org.github.io/iptv/countries/br.m3u")!,
     ]
 
@@ -38,6 +38,19 @@ final class ChannelStore: ObservableObject {
                 lastError = error.localizedDescription
             }
         }
+
+        // Sem internet ou com as duas fontes fora, ainda dá pra listar: vai a cópia
+        // do dia do build. Envelhece, mas é melhor que uma tela de erro.
+        if let bundled = bundledChannels(), !bundled.isEmpty {
+            channels = bundled
+            return
+        }
         errorMessage = lastError
+    }
+
+    private func bundledChannels() -> [Channel]? {
+        guard let url = Bundle.main.url(forResource: "canais-br", withExtension: "m3u"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return M3UParser.parse(String(decoding: data, as: UTF8.self))
     }
 }

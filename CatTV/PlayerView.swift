@@ -12,6 +12,8 @@ struct PlayerView: View {
     let streamURL: URL
     /// Episódios seguintes: o AVQueuePlayer emenda cada um no fim do anterior.
     var upNext: [URL] = []
+    /// Canais de IPTV que só respondem com o User-Agent ou o Referer que o CDN espera.
+    var headers: [String: String] = [:]
 
     @State private var player = AVQueuePlayer()
 
@@ -23,7 +25,7 @@ struct PlayerView: View {
             .onAppear {
                 player.removeAllItems()
                 for url in [streamURL] + upNext {
-                    player.insert(AVPlayerItem(url: url), after: nil)
+                    player.insert(AVPlayerItem(asset: asset(for: url)), after: nil)
                 }
                 player.play()
             }
@@ -31,5 +33,10 @@ struct PlayerView: View {
                 player.pause()
                 player.removeAllItems()
             }
+    }
+
+    private func asset(for url: URL) -> AVURLAsset {
+        guard !headers.isEmpty else { return AVURLAsset(url: url) }
+        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
 }

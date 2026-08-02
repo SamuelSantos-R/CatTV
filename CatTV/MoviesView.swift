@@ -399,19 +399,24 @@ struct CategoryFullView: View {
     private let columns = [GridItem(.adaptive(minimum: 200), spacing: 32)]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                BackButton { dismiss() }
-                Text(category.title).font(.title2).bold()
-                LazyVGrid(columns: columns, spacing: 32) {
-                    ForEach(category.movies) { movie in
-                        PosterLink(movie: movie)
+        ZStack {
+            // tvOS não dá fundo à view empilhada: sem isto o browse continua desenhado atrás.
+            Color.black.ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    BackButton { dismiss() }
+                    Text(category.title).font(.title2).bold()
+                    LazyVGrid(columns: columns, spacing: 32) {
+                        ForEach(category.movies) { movie in
+                            PosterLink(movie: movie)
+                        }
                     }
                 }
+                .padding(.horizontal, 60)
+                .padding(.top, 30)
+                .padding(.bottom, 50)
             }
-            .padding(.horizontal, 60)
-            .padding(.top, 30)
-            .padding(.bottom, 50)
         }
         .navigationTitle("")
         .toolbar(.hidden, for: .navigationBar)
@@ -596,37 +601,42 @@ struct MovieDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                BackButton { dismiss() }
+        ZStack {
+            // tvOS não dá fundo à view empilhada: sem isto o browse continua desenhado atrás.
+            Color.black.ignoresSafeArea()
 
-                HStack(alignment: .top, spacing: 36) {
-                    PosterImage(url: movie.posterURL, width: 220, height: 330)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    BackButton { dismiss() }
 
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(movie.title).font(.title2).bold()
+                    HStack(alignment: .top, spacing: 36) {
+                        PosterImage(url: movie.posterURL, width: 220, height: 330)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                        metadataRow
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(movie.title).font(.title2).bold()
 
-                        if store.loadingDetail {
-                            ProgressView()
-                        } else if let d = store.detail, !d.description.isEmpty {
-                            Text(d.description)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(5)
+                            metadataRow
+
+                            if store.loadingDetail {
+                                ProgressView()
+                            } else if let d = store.detail, !d.description.isEmpty {
+                                Text(d.description)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(5)
+                            }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                }
 
-                languagePicker
-                qualitySection
+                    languagePicker
+                    qualitySection
+                }
+                .padding(.horizontal, 60)
+                .padding(.top, 30)
+                .padding(.bottom, 50)
             }
-            .padding(.horizontal, 60)
-            .padding(.top, 30)
-            .padding(.bottom, 50)
         }
         .task { await store.load() }
         .onExitCommand { dismiss() }

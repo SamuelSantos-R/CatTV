@@ -8,6 +8,7 @@ struct Movie: Identifiable, Hashable {
     let year: String?
     let subjectType: Int
     let imdb: String?
+    let genres: [String]
 }
 
 struct StreamOption: Identifiable, Hashable {
@@ -17,8 +18,23 @@ struct StreamOption: Identifiable, Hashable {
     let url: URL
     let sizeBytes: Int64
     let requiresMember: Bool
+    let season: Int
+    let episode: Int
 
     var isHEVC: Bool { codec.lowercased().contains("hevc") || codec.lowercased().contains("265") }
+    var episodeLabel: String { season > 1 ? "T\(season) E\(episode)" : "E\(episode)" }
+}
+
+/// Resposta de `subject-api/resource`. Em filme a lista são as qualidades;
+/// em série/anime são os episódios, todos na resolução pedida.
+struct ResourceSet {
+    let options: [StreamOption]
+    let resolutions: [Int]
+    let totalEpisodes: Int
+    let hasMore: Bool
+
+    var isEpisodic: Bool { totalEpisodes > 1 }
+    static let empty = ResourceSet(options: [], resolutions: [], totalEpisodes: 0, hasMore: false)
 }
 
 struct StreamItem: Identifiable {
@@ -138,11 +154,12 @@ actor MovieBoxClient {
         return Self.parseMovies(data)
     }
 
-    func resources(subjectId: String) async throws -> [StreamOption] {
+    /// Sem `resolution` a API entrega os episódios em 360p. É preciso pedir a qualidade.
+    func resources(subjectId: String, resolution: Int? = nil, page: Int = 1) async throws -> ResourceSet {
         await ensureInit()
-        let path = "/wefeed-mobile-bff/subject-api/resource?subjectId=\(subjectId)&page=1&perPage=20"
-        let data = try await get(path)
-        return Self.parseResources(data)
+        var path = "/wefeed-mobile-bff/subject-api/resource?subjectId=\(subjectId)&page=\(page)&perPage=20"
+        if let resolution { path += "&resolution=\(resolution)" }
+        return Self.parseResources(try await get(path))
     }
 
     func categories(tab: MovieTab) async throws -> [Category] {
@@ -183,7 +200,8 @@ actor MovieBoxClient {
 
     private static func movie(from s: [String: Any]) -> Movie? {
         guard let id = stringVal(s["subjectId"]) ?? stringVal(s["id"]),
-              let rawTitle = s["title"] as? String, !rawTitle.isEmpty else { return nil }
+              let rawTitle = s["title"] as? String, !rawTitle.isEmpty,
+              (s["hasResource"] as? Bool) != false else { return nil }
         let title = cleanTitle(rawTitle)
         var poster: URL?
         if let cover = s["cover"] as? [String: Any], let u = cover["url"] as? String {
@@ -193,29 +211,91 @@ actor MovieBoxClient {
         if let rd = s["releaseDate"] as? String, rd.count >= 4 { year = String(rd.prefix(4)) }
         let stype = intVal(s["subjectType"])
         let imdb = stringVal(s["imdbRatingValue"])
-        return Movie(id: id, title: title, posterURL: poster, year: year, subjectType: stype, imdb: imdb)
+        let genres = ((s["genre"] as? String) ?? "")
+            .components(separatedBy: ",")
+            .map { normalizeGenre($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { !$0.isEmpty }
+        return Movie(id: id, title: title, posterURL: poster, year: year,
+                     subjectType: stype, imdb: imdb, genres: genres)
+    }
+
+    /// A API mistura pt-BR e inglês e tem sinônimos ("Filme de ação" vs "Ação").
+    private static func normalizeGenre(_ g: String) -> String {
+        switch g.lowercased() {
+        case "horror": return "Terror"
+        case "action", "filme de ação", "filme de acao": return "Ação"
+        case "mystery": return "Mistério"
+        case "sci-fi", "science fiction": return "Ficção Científica"
+        case "adventure": return "Aventura"
+        case "comedy": return "Comédia"
+        case "animation": return "Animação"
+        case "crime": return "Crime"
+        case "drama": return "Drama"
+        case "family": return "Família"
+        case "fantasy": return "Fantasia"
+        case "romance": return "Romance"
+        default: return g
+        }
     }
 
     /// Máx. de categorias e de filmes por categoria — segura a memória do Apple TV HD (A8).
-    static let maxCategories = 8
-    static let maxMoviesPerCategory = 24
+    static let maxCategories = 11
+    static let maxMoviesPerCategory = 30
+    private static let minMoviesPerCategory = 6
+    private static let trendingSize = 14
 
+    /// Ordem de exibição das fileiras; gêneros fora da lista vão pro fim.
+    private static let genreOrder = [
+        "Ação", "Aventura", "Comédia", "Drama", "Terror", "Crime", "Mistério",
+        "Romance", "Ficção Científica", "Fantasia", "Animação", "Anime", "Família",
+    ]
+
+    /// A API devolve fileiras curadas com emoji no nome e o mesmo título repetido em
+    /// várias delas. Aqui o catálogo da aba vira um pool único e é reagrupado por gênero,
+    /// então cada título aparece em exatamente uma fileira.
     static func parseCategories(_ data: [String: Any]) -> [Category] {
         guard let items = data["items"] as? [[String: Any]] else { return [] }
-        var out: [Category] = []
+
+        var pool: [Movie] = []
+        var seen = Set<String>()
         for it in items {
-            guard let subs = it["subjects"] as? [[String: Any]], !subs.isEmpty else { continue }
-            let title = (it["title"] as? String) ?? ""
-            if title.isEmpty { continue }
-            var movies: [Movie] = []
-            var seen = Set<String>()
-            for s in subs {
-                guard let m = movie(from: s), !seen.contains(m.id) else { continue }
-                seen.insert(m.id)
-                movies.append(m)
-                if movies.count >= maxMoviesPerCategory { break }
+            for s in (it["subjects"] as? [[String: Any]]) ?? [] {
+                guard let m = movie(from: s), seen.insert(m.id).inserted else { continue }
+                pool.append(m)
             }
-            if !movies.isEmpty { out.append(Category(title: title, movies: movies)) }
+        }
+        guard !pool.isEmpty else { return [] }
+
+        // A ordem do pool segue a da API, então o começo é o que está em alta.
+        let trending = Array(pool.prefix(trendingSize))
+        let used = Set(trending.map(\.id))
+        var out = [Category(title: "Em alta", movies: trending)]
+
+        // "Anime" é formato, não gênero: se fosse chave, a aba inteira virava uma fileira só.
+        var buckets: [String: [Movie]] = [:]
+        for m in pool where !used.contains(m.id) {
+            let key = m.genres.first { $0 != "Anime" } ?? m.genres.first ?? "Outros"
+            buckets[key, default: []].append(m)
+        }
+
+        // Gênero com fileira curta demais: o título vai pro próximo gênero dele que tenha volume.
+        for key in buckets.keys.sorted() where (buckets[key]?.count ?? 0) < minMoviesPerCategory {
+            let orphans = buckets.removeValue(forKey: key) ?? []
+            for m in orphans {
+                let alt = m.genres.first { $0 != key && $0 != "Anime" && (buckets[$0]?.count ?? 0) >= minMoviesPerCategory }
+                buckets[alt ?? "Outros", default: []].append(m)
+            }
+        }
+
+        let ordered = buckets.keys.sorted { a, b in
+            let ia = genreOrder.firstIndex(of: a) ?? genreOrder.count
+            let ib = genreOrder.firstIndex(of: b) ?? genreOrder.count
+            if ia != ib { return ia < ib }
+            return (buckets[a]?.count ?? 0) > (buckets[b]?.count ?? 0)
+        }
+        for key in ordered {
+            guard let ms = buckets[key], ms.count >= minMoviesPerCategory else { continue }
+            out.append(Category(title: key, movies: Array(ms.prefix(maxMoviesPerCategory))))
             if out.count >= maxCategories { break }
         }
         return out
@@ -263,24 +343,39 @@ actor MovieBoxClient {
                            imdb: imdb, genre: genre, description: description, dubs: dubs)
     }
 
-    private static func parseResources(_ data: [String: Any]) -> [StreamOption] {
+    private static func parseResources(_ data: [String: Any]) -> ResourceSet {
         let list = data["list"] as? [[String: Any]] ?? []
         var out: [StreamOption] = []
         for r in list {
             guard let link = r["resourceLink"] as? String, let url = URL(string: link) else { continue }
-            let res = intVal(r["resolution"])
-            let codec = (r["codecName"] as? String) ?? ""
-            let size = Int64(stringVal(r["size"]) ?? "0") ?? 0
-            let member = intVal(r["requireMemberType"]) != 0
             let rid = stringVal(r["resourceId"]) ?? UUID().uuidString
-            out.append(StreamOption(id: rid, resolution: res, codec: codec, url: url,
-                                    sizeBytes: size, requiresMember: member))
+            out.append(StreamOption(id: rid,
+                                    resolution: intVal(r["resolution"]),
+                                    codec: (r["codecName"] as? String) ?? "",
+                                    url: url,
+                                    sizeBytes: Int64(stringVal(r["size"]) ?? "0") ?? 0,
+                                    requiresMember: intVal(r["requireMemberType"]) != 0,
+                                    season: intVal(r["se"]),
+                                    episode: intVal(r["ep"])))
         }
-        // A1625 (A8) tem HEVC só por software: prioriza h264, depois maior resolução.
-        return out.sorted { a, b in
-            if a.isHEVC != b.isHEVC { return !a.isHEVC }
-            return a.resolution > b.resolution
+
+        let total = intVal(data["totalEpisode"])
+        let hasMore = ((data["pager"] as? [String: Any])?["hasMore"] as? Bool) ?? false
+        var resolutions = ((data["collectionResolutions"] as? [[String: Any]]) ?? [])
+            .map { intVal($0["resolution"]) }
+        if resolutions.isEmpty { resolutions = out.map(\.resolution) }
+        resolutions = Array(Set(resolutions.filter { $0 > 0 })).sorted(by: >)
+
+        if total > 1 {
+            out.sort { ($0.season, $0.episode) < ($1.season, $1.episode) }
+        } else {
+            // A1625 (A8) tem HEVC só por software: prioriza h264, depois maior resolução.
+            out.sort { a, b in
+                if a.isHEVC != b.isHEVC { return !a.isHEVC }
+                return a.resolution > b.resolution
+            }
         }
+        return ResourceSet(options: out, resolutions: resolutions, totalEpisodes: total, hasMore: hasMore)
     }
 
     /// Remove sufixo de idioma tipo " [Portuguese]" / " [Hindi]" do título.

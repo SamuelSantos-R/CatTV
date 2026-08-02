@@ -61,8 +61,15 @@ final class DetailStore: ObservableObject {
     @Published var options: [StreamOption] = []
     @Published var loadingOptions = false
 
+    @Published var isEpisodic = false
+    @Published var resolutions: [Int] = []
+    @Published var selectedResolution: Int?
+    @Published var hasMoreEpisodes = false
+    @Published var loadingMore = false
+
     private let client: MovieBoxClient
     private let baseMovie: Movie
+    private var page = 1
 
     init(movie: Movie, client: MovieBoxClient) {
         self.baseMovie = movie
@@ -84,14 +91,68 @@ final class DetailStore: ObservableObject {
 
     func selectDub(_ dub: Dub?) async {
         selectedDub = dub
+        selectedResolution = nil
         await loadOptions()
     }
 
+    func selectResolution(_ resolution: Int) async {
+        selectedResolution = resolution
+        await reload(resolution: resolution)
+    }
+
     func loadOptions() async {
-        options = []
-        loadingOptions = true
+        var set = await fetch(resolution: selectedResolution, page: 1)
+
+        // Série/anime: sem o parâmetro a API só devolve 360p, então subimos pra melhor
+        // qualidade disponível — e caímos uma faixa se ela só existir em HEVC.
+        if set.isEpisodic, selectedResolution == nil {
+            let current = set.options.first?.resolution ?? 0
+            // `collectionResolutions` nem sempre lista 1080, mas o parâmetro aceita.
+            let candidates = Array(Set([1080] + set.resolutions)).sorted(by: >)
+            for candidate in candidates where candidate > current {
+                let better = await fetch(resolution: candidate, page: 1)
+                guard !better.options.isEmpty else { continue }
+                if better.options.allSatisfy(\.isHEVC) { continue }
+                selectedResolution = candidate
+                set = better
+                break
+            }
+        }
+        apply(set, replacing: true)
+    }
+
+    func loadMoreEpisodes() async {
+        guard hasMoreEpisodes, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        page += 1
+        apply(await fetch(resolution: selectedResolution, page: page), replacing: false)
+    }
+
+    private func reload(resolution: Int?) async {
+        apply(await fetch(resolution: resolution, page: 1), replacing: true)
+    }
+
+    private func fetch(resolution: Int?, page: Int) async -> ResourceSet {
+        loadingOptions = page == 1
         defer { loadingOptions = false }
-        options = (try? await client.resources(subjectId: activeSubjectId)) ?? []
+        return (try? await client.resources(subjectId: activeSubjectId,
+                                            resolution: resolution, page: page)) ?? .empty
+    }
+
+    private func apply(_ set: ResourceSet, replacing: Bool) {
+        if replacing {
+            page = 1
+            options = set.options
+            isEpisodic = set.isEpisodic
+            if selectedResolution == nil { selectedResolution = set.options.first?.resolution }
+            var available = set.resolutions
+            if let chosen = selectedResolution, !available.contains(chosen) { available.append(chosen) }
+            resolutions = available.sorted(by: >)
+        } else {
+            options += set.options
+        }
+        hasMoreEpisodes = set.hasMore
     }
 
     /// Melhor opção h264 (evita tela preta em HEVC no A8), maior resolução.
@@ -230,7 +291,10 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+                // Sem uma camada opaca o fullScreenCover deixa o browse aparecer atrás do teclado.
+                Color.black.ignoresSafeArea()
+
                 if store.isLoading {
                     ProgressView("Buscando...")
                 } else if let error = store.errorMessage, store.movies.isEmpty {
@@ -246,13 +310,13 @@ struct SearchView: View {
                     }
                 }
             }
+            .searchable(text: $query, prompt: "Buscar filmes e séries")
             .navigationTitle("")
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Movie.self) { movie in
                 MovieDetailView(movie: movie, client: store.makeClient())
             }
         }
-        .searchable(text: $query, prompt: "Buscar filmes e séries")
         .onSubmit(of: .search) {
             searchTask?.cancel()
             searchTask = Task { await store.search(query) }
@@ -494,21 +558,12 @@ struct MovieCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            AsyncImage(url: movie.posterURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                ZStack {
-                    Color.gray.opacity(0.2)
-                    Image(systemName: "film").font(.system(size: 40)).foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 200, height: 300)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1)
-            )
+            PosterImage(url: movie.posterURL, width: 200, height: 300)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(.white.opacity(focused ? 0.95 : 0.10), lineWidth: focused ? 4 : 1)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(movie.title)
@@ -546,17 +601,8 @@ struct MovieDetailView: View {
                 BackButton { dismiss() }
 
                 HStack(alignment: .top, spacing: 36) {
-                    AsyncImage(url: movie.posterURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        ZStack {
-                            Color.gray.opacity(0.2)
-                            Image(systemName: "film").font(.system(size: 44)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 220, height: 330)
-                    .clipped()
-                    .cornerRadius(14)
+                    PosterImage(url: movie.posterURL, width: 220, height: 330)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 16) {
                         Text(movie.title).font(.title2).bold()
@@ -626,7 +672,7 @@ struct MovieDetailView: View {
     @ViewBuilder
     private var qualitySection: some View {
         if store.loadingOptions {
-            ProgressView("Carregando qualidades...")
+            ProgressView("Carregando fontes...")
         } else if store.options.isEmpty {
             Text("Sem fontes disponíveis pra este título.")
                 .font(.callout)
@@ -634,26 +680,85 @@ struct MovieDetailView: View {
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 if let best = store.recommended {
-                    WatchButton(label: "Assistir · \(best.resolution)p \(best.isHEVC ? "HEVC" : "H.264")") {
+                    WatchButton(label: watchLabel(best)) {
                         stream = StreamItem(url: best.url, title: movie.title)
                     }
                 }
+                if store.isEpisodic {
+                    resolutionPicker
+                    episodeList
+                } else {
+                    qualityList
+                }
+            }
+        }
+    }
 
-                Text("Todas as qualidades").font(.subheadline).fontWeight(.semibold)
+    private func watchLabel(_ option: StreamOption) -> String {
+        let codec = option.isHEVC ? "HEVC (pode travar)" : "H.264"
+        let prefix = store.isEpisodic ? "Assistir \(option.episodeLabel)" : "Assistir"
+        return "\(prefix) · \(option.resolution)p \(codec)"
+    }
+
+    @ViewBuilder
+    private var resolutionPicker: some View {
+        if store.resolutions.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Qualidade").font(.subheadline).fontWeight(.semibold)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        ForEach(store.options) { option in
-                            QualityChip(resolution: "\(option.resolution)p",
-                                        codec: option.isHEVC ? "HEVC" : "H.264",
-                                        size: sizeLabel(option.sizeBytes),
-                                        warn: option.isHEVC) {
-                                stream = StreamItem(url: option.url, title: movie.title)
+                        ForEach(store.resolutions, id: \.self) { res in
+                            ChoiceChip(title: "\(res)p", selected: store.selectedResolution == res) {
+                                Task { await store.selectResolution(res) }
                             }
                         }
                     }
                     .padding(.vertical, 12)
                     .padding(.horizontal, 4)
                 }
+            }
+        }
+    }
+
+    private var episodeList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Episódios").font(.subheadline).fontWeight(.semibold)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(store.options) { ep in
+                        ChoiceChip(title: ep.episodeLabel, selected: false) {
+                            stream = StreamItem(url: ep.url, title: "\(movie.title) \(ep.episodeLabel)")
+                        }
+                    }
+                    if store.hasMoreEpisodes {
+                        ChoiceChip(title: store.loadingMore ? "Carregando..." : "Mais episódios",
+                                   selected: false) {
+                            Task { await store.loadMoreEpisodes() }
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private var qualityList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Todas as qualidades").font(.subheadline).fontWeight(.semibold)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(store.options) { option in
+                        QualityChip(resolution: "\(option.resolution)p",
+                                    codec: option.isHEVC ? "HEVC" : "H.264",
+                                    size: sizeLabel(option.sizeBytes),
+                                    warn: option.isHEVC) {
+                            stream = StreamItem(url: option.url, title: movie.title)
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
+                .padding(.horizontal, 4)
             }
         }
     }

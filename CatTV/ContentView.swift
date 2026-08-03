@@ -36,7 +36,7 @@ struct LiveTVView: View {
             if store.channels.isEmpty { await store.load() }
         }
         .fullScreenCover(item: $selected) { channel in
-            PlayerView(streamURL: channel.streamURL, headers: channel.headers)
+            PlayerView(streamURL: channel.streamURL, headers: channel.headers, isLive: true)
         }
     }
 

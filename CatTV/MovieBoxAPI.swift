@@ -21,7 +21,15 @@ struct StreamOption: Identifiable, Hashable {
     let season: Int
     let episode: Int
 
-    var isHEVC: Bool { codec.lowercased().contains("hevc") || codec.lowercased().contains("265") }
+    var isHEVC: Bool {
+        let format = codec.lowercased()
+        return ["hevc", "265", "hvc1", "hev1"].contains { format.contains($0) }
+    }
+
+    var codecLabel: String {
+        if isHEVC { return "HEVC" }
+        return codec.isEmpty ? "Codec desconhecido" : "H.264"
+    }
     var episodeLabel: String { season > 1 ? "T\(season) E\(episode)" : "E\(episode)" }
 }
 
@@ -67,20 +75,28 @@ struct Dub: Identifiable, Hashable {
     let original: Bool
     var id: String { subjectId }
 
-    /// Português-BR primeiro, depois original, depois o resto.
+    private var isPortuguese: Bool {
+        let name = lanName.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        return lanCode.lowercased().hasPrefix("pt") || name.contains("portugu")
+    }
+
+    private var isSubtitled: Bool { lanName.lowercased().contains("sub") }
+
+    /// Prioriza a dublagem em português e distingue versões legendadas.
     var priority: Int {
-        if lanCode.lowercased().hasPrefix("pt") { return 0 }
+        if isPortuguese && !isSubtitled { return 0 }
         if original { return 1 }
-        return 2
+        if isPortuguese { return 2 }
+        return 3
     }
 
     /// Rótulo amigável em português.
     var displayName: String {
         let n = lanName.lowercased()
         let c = lanCode.lowercased()
-        if n.contains("ptbr") || c == "ptbr" || c == "pt-br" { return "Português (dub)" }
-        if n.contains("portuguese"), n.contains("sub") { return "Legendado PT" }
-        if c.hasPrefix("pt") || n.contains("portuguese") { return "Português" }
+        if isPortuguese && isSubtitled { return "Legendado PT" }
+        if n.contains("ptbr") || c == "ptbr" || c == "pt-br" { return "Português (BR)" }
+        if isPortuguese { return "Português" }
         if n.contains("original") { return "Áudio original" }
         if n.contains("english") || c == "en" { return "Inglês" }
         if n.contains("hindi") || c == "hi" { return "Hindi" }
@@ -139,7 +155,7 @@ actor MovieBoxClient {
     private var token: String?
     private let session: URLSession
 
-    private let userAgent = "com.community.oneroom/50020044 (Linux; U; Android 13; pt_BR; 23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
+    static let streamUserAgent = "com.community.oneroom/50020044 (Linux; U; Android 13; pt_BR; 23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
     private let clientInfo = #"{"package_name":"com.community.oneroom","version_name":"3.0.03.0529.03","version_code":50020044,"os":"android","os_version":"13","install_ch":"ps","device_id":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6","install_store":"ps","gaid":"11111111-2222-3333-4444-555555555555","brand":"Redmi","model":"23078RKD5C","system_language":"pt","net":"NETWORK_WIFI","region":"BR","timezone":"America/Sao_Paulo","sp_code":"72401","X-Play-Mode":"2"}"#
     private let spoofedIP: String
 
@@ -205,6 +221,28 @@ actor MovieBoxClient {
         return Self.parseDetail(data, fallbackId: subjectId)
     }
 
+    func movieSources(subjectId: String) async throws -> ResourceSet {
+        await ensureInit()
+        if let details = try? await get("/wefeed-mobile-bff/subject-api/get?subjectId=\(subjectId)") {
+            let subject = details["subject"] as? [String: Any]
+            let detectors = (details["resourceDetectors"] ?? subject?["resourceDetectors"]) as? [[String: Any]] ?? []
+            let files: [[String: Any]] = detectors.flatMap { detector in
+                let tiers = detector["resolutionList"] as? [[String: Any]] ?? []
+                if !tiers.isEmpty {
+                    return tiers.map { tier in detector.merging(tier) { _, value in value } }
+                }
+                guard let url = detector["downloadUrl"] else { return [] }
+                var file = detector
+                file["resourceLink"] = url
+                file["size"] = detector["firstSize"]
+                return [file]
+            }
+            let sources = Self.parseResources(["list": files])
+            if !sources.options.isEmpty { return sources }
+        }
+        return try await resources(subjectId: subjectId)
+    }
+
     // MARK: - Parsing
 
     static func parseMovies(_ data: [String: Any]) -> [Movie] {
@@ -213,7 +251,7 @@ actor MovieBoxClient {
 
         func consume(_ subjects: [[String: Any]]) {
             for s in subjects {
-                guard let m = movie(from: s), !seen.contains(m.id) else { continue }
+                guard let m = movie(from: s, searchResult: true), !seen.contains(m.id) else { continue }
                 seen.insert(m.id)
                 out.append(m)
             }
@@ -229,11 +267,11 @@ actor MovieBoxClient {
         return out
     }
 
-    private static func movie(from s: [String: Any]) -> Movie? {
+    private static func movie(from s: [String: Any], searchResult: Bool = false) -> Movie? {
         guard let id = stringVal(s["subjectId"]) ?? stringVal(s["id"]),
               let rawTitle = s["title"] as? String, !rawTitle.isEmpty,
-              (s["hasResource"] as? Bool) != false else { return nil }
-        let title = cleanTitle(rawTitle)
+              searchResult || (s["hasResource"] as? Bool) != false else { return nil }
+        let title = searchResult ? rawTitle : cleanTitle(rawTitle)
         var poster: URL?
         if let cover = s["cover"] as? [String: Any], let u = cover["url"] as? String {
             poster = URL(string: u)
@@ -358,17 +396,17 @@ actor MovieBoxClient {
             if !names.isEmpty { genre = names.joined(separator: ", ") }
         }
 
-        var dubs: [Dub] = []
-        if let rawDubs = s["dubs"] as? [[String: Any]] ?? (data["dubs"] as? [[String: Any]]) {
-            for d in rawDubs {
-                guard let sid = stringVal(d["subjectId"]) else { continue }
-                let name = (d["lanName"] as? String) ?? (d["lanCode"] as? String) ?? "?"
-                let code = (d["lanCode"] as? String) ?? ""
-                let original = (d["original"] as? Bool) ?? false
-                dubs.append(Dub(subjectId: sid, lanName: name, lanCode: code, original: original))
-            }
-        }
-        dubs.sort { $0.priority < $1.priority }
+        let subjectDubs = s["dubs"] as? [[String: Any]] ?? []
+        let rootDubs = data["dubs"] as? [[String: Any]] ?? []
+        var seenDubs = Set<String>()
+        let dubs = (subjectDubs + rootDubs).compactMap { row -> Dub? in
+            guard let subjectId = stringVal(row["subjectId"]) else { return nil }
+            let code = row["lanCode"] as? String ?? ""
+            let name = row["lanName"] as? String ?? code
+            return Dub(subjectId: subjectId, lanName: name.isEmpty ? "Idioma não informado" : name,
+                       lanCode: code, original: row["original"] as? Bool ?? false)
+        }.sorted { $0.priority < $1.priority }
+         .filter { seenDubs.insert($0.subjectId).inserted }
 
         return MovieDetail(id: id, title: title, posterURL: poster, year: year,
                            imdb: imdb, genre: genre, description: description, dubs: dubs)
@@ -378,11 +416,18 @@ actor MovieBoxClient {
         let list = data["list"] as? [[String: Any]] ?? []
         var out: [StreamOption] = []
         for r in list {
-            guard let link = r["resourceLink"] as? String, let url = URL(string: link) else { continue }
-            let rid = stringVal(r["resourceId"]) ?? UUID().uuidString
-            out.append(StreamOption(id: rid,
-                                    resolution: intVal(r["resolution"]),
-                                    codec: (r["codecName"] as? String) ?? "",
+            guard let link = (r["resourceLink"] ?? r["downloadUrl"]) as? String,
+                  let url = URL(string: link), let host = url.host,
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  !(host == "macdn.aoneroom.com" && url.path.hasPrefix("/other/"))
+            else { continue }
+            let resolution = intVal(r["resolution"])
+            let codec = (r["codecName"] as? String) ?? ""
+            let path = url.path.lowercased()
+            let inferredCodec = path.contains("/h265/") ? "HEVC" : path.contains("/h264/") ? "H.264" : ""
+            out.append(StreamOption(id: link,
+                                    resolution: resolution,
+                                    codec: codec.isEmpty ? inferredCodec : codec,
                                     url: url,
                                     sizeBytes: Int64(stringVal(r["size"]) ?? "0") ?? 0,
                                     requiresMember: intVal(r["requireMemberType"]) != 0,
@@ -402,9 +447,10 @@ actor MovieBoxClient {
         if resolutions.isEmpty { resolutions = out.map(\.resolution) }
         resolutions = Array(Set(resolutions.filter { $0 > 0 })).sorted(by: >)
 
-        // Sem decodificador HEVC o h264 tem que vir primeiro; depois a maior resolução.
+        var seenURLs = Set<URL>()
+        out = out.filter { seenURLs.insert($0.url).inserted }
         out.sort { a, b in
-            if a.isHEVC != b.isHEVC { return !a.isHEVC }
+            if !Decoder.supportsHEVC, a.isHEVC != b.isHEVC { return !a.isHEVC }
             return a.resolution > b.resolution
         }
         if total > 1 {
@@ -499,7 +545,7 @@ actor MovieBoxClient {
     private func signedHeaders(method: String, urlString: String, body: String?) -> [String: String] {
         let ts = UInt64(Date().timeIntervalSince1970 * 1000)
         var headers: [String: String] = [
-            "User-Agent": userAgent,
+            "User-Agent": Self.streamUserAgent,
             "Accept": "application/json",
             "Accept-Language": "pt-BR",
             "Content-Type": "application/json",

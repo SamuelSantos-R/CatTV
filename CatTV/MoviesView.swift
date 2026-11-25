@@ -107,23 +107,6 @@ final class DetailStore: ObservableObject {
         // Idioma padrão: primeiro da lista (ptbr priorizado no parser).
         selectedDub = detail?.dubs.first
         await loadOptions()
-        if !Decoder.supportsHEVC { await switchToPlayableDub() }
-    }
-
-    /// Uma dublagem pode vir 100% HEVC — sem decodificador isso é tela preta em
-    /// toda qualidade. O mesmo título costuma ter H.264 em outro idioma.
-    private func switchToPlayableDub() async {
-        guard !options.isEmpty, options.allSatisfy(\.isHEVC) else { return }
-        let original = selectedDub
-        for dub in (detail?.dubs ?? []) where dub.subjectId != original?.subjectId {
-            selectedDub = dub
-            selectedResolution = nil
-            await loadOptions()
-            if options.contains(where: { !$0.isHEVC }) { return }
-        }
-        selectedDub = original
-        selectedResolution = nil
-        await loadOptions()
     }
 
     func selectDub(_ dub: Dub?) async {
@@ -145,7 +128,7 @@ final class DetailStore: ObservableObject {
         var set = await fetch(resolution: selectedResolution)
 
         // Série/anime: sem o parâmetro a API só devolve 360p, então subimos pra melhor
-        // qualidade disponível — e caímos uma faixa se ela só existir em HEVC.
+        // qualidade disponível.
         if set.isEpisodic, selectedResolution == nil {
             let current = set.options.first?.resolution ?? 0
             // `collectionResolutions` nem sempre lista 1080, mas o parâmetro aceita.
@@ -153,7 +136,6 @@ final class DetailStore: ObservableObject {
             for candidate in candidates where candidate > current {
                 let better = await fetch(resolution: candidate)
                 guard !better.options.isEmpty else { continue }
-                if !Decoder.supportsHEVC, better.options.allSatisfy(\.isHEVC) { continue }
                 selectedResolution = candidate
                 set = better
                 break
@@ -165,6 +147,9 @@ final class DetailStore: ObservableObject {
     private func fetch(resolution: Int?) async -> ResourceSet {
         loadingOptions = true
         defer { loadingOptions = false }
+        if baseMovie.subjectType == 1 {
+            return (try? await client.movieSources(subjectId: activeSubjectId)) ?? .empty
+        }
         return (try? await client.allEpisodes(subjectId: activeSubjectId,
                                               resolution: resolution)) ?? .empty
     }
@@ -195,10 +180,9 @@ final class DetailStore: ObservableObject {
         return n
     }
 
-    /// Melhor opção h264 (evita tela preta em HEVC no A8), maior resolução.
     var recommended: StreamOption? {
         let pool = visibleEpisodes
-        return pool.first(where: { !$0.isHEVC }) ?? pool.first
+        return pool.first
     }
 
     /// Episódios seguintes, pra emendar sozinho no fim da reprodução. O teto existe
@@ -686,7 +670,8 @@ struct MovieDetailView: View {
         .task { await store.load() }
         .onExitCommand { dismiss() }
         .fullScreenCover(item: $stream) { item in
-            PlayerView(streamURL: item.url, upNext: item.upNext)
+            PlayerView(streamURL: item.url, upNext: item.upNext,
+                       headers: ["User-Agent": MovieBoxClient.streamUserAgent])
         }
     }
 
@@ -705,7 +690,7 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private var languagePicker: some View {
-        if let dubs = store.detail?.dubs, dubs.count > 1 {
+        if let dubs = store.detail?.dubs, !dubs.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Idioma").font(.subheadline).fontWeight(.semibold)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -749,9 +734,9 @@ struct MovieDetailView: View {
     }
 
     private func watchLabel(_ option: StreamOption) -> String {
-        let codec = option.isHEVC ? (Decoder.supportsHEVC ? "HEVC" : "HEVC (sem imagem aqui)") : "H.264"
+        let codec = option.codecLabel
         let prefix = store.isEpisodic ? "Assistir \(option.episodeLabel)" : "Assistir"
-        return "\(prefix) · \(option.resolution)p \(codec)"
+        return option.resolution > 0 ? "\(prefix) · \(option.resolution)p \(codec)" : "\(prefix) · \(codec)"
     }
 
     @ViewBuilder
@@ -832,8 +817,8 @@ struct MovieDetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(store.options) { option in
-                        QualityChip(resolution: "\(option.resolution)p",
-                                    codec: option.isHEVC ? "HEVC" : "H.264",
+                        QualityChip(resolution: option.resolution > 0 ? "\(option.resolution)p" : "Auto",
+                                    codec: option.codecLabel,
                                     size: sizeLabel(option.sizeBytes),
                                     warn: option.isHEVC && !Decoder.supportsHEVC) {
                             stream = StreamItem(url: option.url, title: movie.title)

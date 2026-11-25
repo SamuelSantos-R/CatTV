@@ -2,8 +2,7 @@ import SwiftUI
 import AVKit
 import VideoToolbox
 
-/// O A8 do Apple TV HD não traz decodificador HEVC: o áudio toca normal e o vídeo
-/// fica preto. Num Apple TV 4K isto é verdadeiro e nada muda.
+/// Usado para ordenar fontes e avisar sobre HEVC em aparelhos sem decodificação por hardware.
 enum Decoder {
     static let supportsHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
 }
@@ -17,24 +16,74 @@ struct PlayerView: View {
     /// Liga os botões de voltar. Só faz sentido em transmissão ao vivo.
     var isLive = false
 
+    @Environment(\.dismiss) private var dismiss
     @State private var player = AVQueuePlayer()
+    @State private var playbackError: String?
 
     var body: some View {
         PlayerSurface(player: player, isLive: isLive)
             .ignoresSafeArea()
             // Sem isto o browse aparece atrás enquanto o stream ainda não desenhou o 1º frame.
             .background(Color.black.ignoresSafeArea())
-            .onAppear {
+            .task {
                 player.removeAllItems()
                 for url in [streamURL] + upNext {
-                    player.insert(AVPlayerItem(asset: asset(for: url)), after: nil)
+                    let item = AVPlayerItem(asset: asset(for: url))
+                    if !isLive { item.preferredForwardBufferDuration = 5 }
+                    player.insert(item, after: nil)
                 }
                 player.play()
+                if !isLive { await monitorPlayback() }
+            }
+            .alert("Falha na reprodução", isPresented: Binding(
+                get: { playbackError != nil },
+                set: { if !$0 { playbackError = nil } }
+            )) {
+                Button("Voltar") { dismiss() }
+            } message: {
+                Text(playbackError ?? "")
             }
             .onDisappear {
                 player.pause()
                 player.removeAllItems()
             }
+    }
+
+    @MainActor
+    private func monitorPlayback() async {
+        let clock = ContinuousClock()
+        var waitingSince: ContinuousClock.Instant?
+        var observedItem: AVPlayerItem?
+
+        while !Task.isCancelled {
+            guard let item = player.currentItem else { return }
+            if item !== observedItem {
+                observedItem = item
+                waitingSince = nil
+            }
+            if item.status == .failed || player.status == .failed {
+                playbackError = item.error?.localizedDescription
+                    ?? player.error?.localizedDescription
+                    ?? "Não foi possível abrir esta fonte."
+            } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                if waitingSince == nil { waitingSince = clock.now }
+                if let waitingSince, waitingSince.duration(to: clock.now) >= .seconds(25) {
+                    playbackError = "A fonte ficou 25 segundos sem iniciar ou retomar. Tente outra qualidade."
+                }
+            } else {
+                waitingSince = nil
+            }
+
+            if playbackError != nil {
+                player.pause()
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+        }
     }
 
     private func asset(for url: URL) -> AVURLAsset {

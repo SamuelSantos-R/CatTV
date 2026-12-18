@@ -7,7 +7,9 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # O macOS 15 falha antes do checkout neste repositório.
+    # macOS 14 foi o último runner que concluiu este build.
+    runs-on: macos-14
     permissions:
       contents: write
     steps:

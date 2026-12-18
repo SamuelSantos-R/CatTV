@@ -1,4 +1,14 @@
 #EXTM3U
+
+#EXTINF:-1 tvg-id="AdultSwim.us@East" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Adult_Swim_2003_logo.svg/960px-Adult_Swim_2003_logo.svg.png" group-title="Entertainment" tvg-quality="1080p",Adult Swim (US East)
+https://turnerlive.warnermediacdn.com/hls/live/2023183/aseast/noslate/VIDEO_1_5128000.m3u8
+
+#EXTINF:-1 tvg-id="AdultSwim.us@West" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Adult_Swim_2003_logo.svg/960px-Adult_Swim_2003_logo.svg.png" group-title="Entertainment" tvg-quality="1080p",Adult Swim (US West)
+https://turnerlive.warnermediacdn.com/hls/live/2023183/aswest/noslate/VIDEO_1_5128000.m3u8
+
+#EXTINF:-1 tvg-id="AdultSwimAquaTeenHungerForce.us@SD" tvg-logo="https://i.imgur.com/cvnniFH.png" group-title="Animation" tvg-quality="1080p",Adult Swim Aqua Teen Hunger Force
+https://turnerlive.warnermediacdn.com/hls/live/2023183/asathf/noslate/VIDEO_1_5128000.m3u8
+
 #EXTINF:-1 tvg-id="FishTV.br" group-title="Aventura" tvg-logo="https://www.fishtv.com/public/site/images/logos/fishtv.svg" tvg-quality="720p",Fish TV
 http://45.162.64.114/FISH_TV/index.m3u8
 #EXTINF:-1 tvg-id="TerraViva.br" group-title="Aventura" tvg-logo="https://i.imgur.com/wnYsE3O.png" tvg-quality="720p",Terra Viva

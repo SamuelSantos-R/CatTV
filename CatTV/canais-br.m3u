@@ -1,4 +1,12 @@
 #EXTM3U
+#EXTINF:-1 tvg-id="TVGloboRioDeJaneiro.br" group-title="Geral" tvg-logo="https://i.imgur.com/OoSUg78.png" tvg-quality="720p",TV Globo Rio de Janeiro
+https://cdn-6.nxplay.com.br/GLOBO_SP_TK/index.m3u8
+
+#EXTINF:-1 tvg-id="TVGloboSaoPaulo.br" group-title="Geral" tvg-logo="https://i.imgur.com/OoSUg78.png" tvg-quality="720p",TV Globo São Paulo
+https://cdn-6.nxplay.com.br/GLOBO_SP_TK/index.m3u8
+
+#EXTINF:-1 tvg-id="TVGloboMinas.br" group-title="Geral" tvg-logo="https://i.imgur.com/OoSUg78.png" tvg-quality="720p",TV Globo Minas
+https://cdn-6.nxplay.com.br/GLOBO_SP_TK/index.m3u8
 
 #EXTINF:-1 tvg-id="AdultSwim.us@East" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Adult_Swim_2003_logo.svg/960px-Adult_Swim_2003_logo.svg.png" group-title="Entertainment" tvg-quality="1080p",Adult Swim (US East)
 https://turnerlive.warnermediacdn.com/hls/live/2023183/aseast/noslate/VIDEO_1_5128000.m3u8

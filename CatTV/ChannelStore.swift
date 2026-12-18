@@ -16,7 +16,7 @@ final class ChannelStore: ObservableObject {
 
     /// Canais que ficam no topo da lista, nesta ordem. Com ~170 canais, sem isto
     /// os principais ficam enterrados no meio da grade.
-    private static let pinnedKeywords = ["globo", "adult swim", "sbt", "record", "band", "redetv", "rede tv"]
+    private static let pinnedKeywords = ["globo", "adult swim", "sbt", "record", "band", "redetv", "rede tv", "ge fast", "tv bahia"]
 
     static func prioritized(_ channels: [Channel]) -> [Channel] {
         func rank(_ channel: Channel) -> Int {

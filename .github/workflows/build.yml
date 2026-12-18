@@ -7,9 +7,9 @@ on:
 
 jobs:
   build:
-    # O macOS 15 falha antes do checkout neste repositório.
-    # macOS 14 foi o último runner que concluiu este build.
-    runs-on: macos-14
+    # Os runners macOS 15 e 14 foram cancelados antes do checkout.
+    # macOS 13 ainda oferece Xcode compatível com tvOS 16.
+    runs-on: macos-13
     permissions:
       contents: write
     steps:

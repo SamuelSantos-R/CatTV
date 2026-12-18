@@ -14,6 +14,24 @@ final class ChannelStore: ObservableObject {
         URL(string: "https://iptv-org.github.io/iptv/countries/br.m3u")!,
     ]
 
+    /// Canais que ficam no topo da lista, nesta ordem. Com ~170 canais, sem isto
+    /// os principais ficam enterrados no meio da grade.
+    private static let pinnedKeywords = ["globo", "adult swim", "sbt", "record", "band", "redetv", "rede tv"]
+
+    static func prioritized(_ channels: [Channel]) -> [Channel] {
+        func rank(_ channel: Channel) -> Int {
+            let name = channel.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            return pinnedKeywords.firstIndex { name.contains($0) } ?? pinnedKeywords.count
+        }
+        // sorted(by:) não é estável; o índice original desempata e mantém a ordem da playlist.
+        return channels.enumerated()
+            .sorted { a, b in
+                let (ra, rb) = (rank(a.element), rank(b.element))
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }
+            .map(\.element)
+    }
+
     func load() async {
         isLoading = true
         errorMessage = nil
@@ -32,7 +50,7 @@ final class ChannelStore: ObservableObject {
                     lastError = "Nenhum canal encontrado na playlist."
                     continue
                 }
-                channels = found
+                channels = Self.prioritized(found)
                 return
             } catch {
                 lastError = error.localizedDescription
@@ -42,7 +60,7 @@ final class ChannelStore: ObservableObject {
         // Sem internet ou com as duas fontes fora, ainda dá pra listar: vai a cópia
         // do dia do build. Envelhece, mas é melhor que uma tela de erro.
         if let bundled = bundledChannels(), !bundled.isEmpty {
-            channels = bundled
+            channels = Self.prioritized(bundled)
             return
         }
         errorMessage = lastError
